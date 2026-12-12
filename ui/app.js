@@ -28,6 +28,21 @@ async function act(row, fn, done) {
   finally { busy = false; row.querySelectorAll('button').forEach(b => b.disabled = false); }
 }
 
+// The icon: the copy inside Freeman Apps first, then the website, then its Cloudflare copy, then the app's first letter.
+const BUNDLED = ['timemaster', 'voxpulse'];
+function appIcon(a) {
+  const tries = [];
+  if (BUNDLED.includes(a.id)) tries.push(`icons/${a.id}.png`);
+  if (a.icon) tries.push(a.icon, a.icon.replace('https://ffasante.netlify.app/', 'https://ffasante.pages.dev/'));
+  const img = el('img', { alt: '', width: '56', height: '56' });
+  const letter = el('span', { class: 'letter hide', colour: a.colour || '#14213d' }, (a.name || '?').slice(0, 1));
+  let i = 0;
+  const next = () => { if (i < tries.length) img.src = tries[i++]; else { img.classList.add('hide'); letter.classList.remove('hide'); } };
+  img.addEventListener('error', next);
+  next();
+  return el('div', { class: 'icon' }, img, letter);
+}
+
 function render() {
   const list = $('#apps'); list.replaceChildren();
   if (!apps.length) { list.append(el('li', { class: 'loading' }, 'No apps to show yet. Check your connection and press Check for new apps.')); return; }
@@ -35,7 +50,7 @@ function render() {
     const isIn = !!installed[a.id];
     const ver = el('span', { class: 'ver' });
     const row = el('li', { class: 'app', colour: a.colour || '#14213d' },
-      el('img', { src: a.icon, alt: '' }),
+      appIcon(a),
       el('div', {}, el('h2', {}, a.name), el('p', {}, a.tagline || ''),
         el('div', { class: 'meta' }, el('span', { class: 'pill' + (isIn ? ' on' : '') }, isIn ? 'Installed' : 'Not installed'), ver)),
       el('div', { class: 'acts' },

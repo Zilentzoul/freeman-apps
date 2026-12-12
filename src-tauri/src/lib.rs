@@ -14,6 +14,17 @@ const CATALOG_URLS: [&str; 2] = ["https://ffasante.netlify.app/apps.json", "http
 const LATEST_URL: &str = "https://github.com/Zilentzoul/freeman-apps/releases/latest/download/latest.json";
 const BUILT_IN: &str = include_str!("../../ui/apps.json");
 const FOLDER: &str = "Freeman Apps";
+/// Icons for the apps this version knows, used when the website's copy cannot be downloaded.
+fn built_in_ico(id: &str) -> Option<&'static [u8]> {
+    match id {
+        "timemaster" => Some(include_bytes!("../appicons/timemaster.ico")),
+        "voxpulse" => Some(include_bytes!("../appicons/voxpulse.ico")),
+        _ => None,
+    }
+}
+fn mirror_of(url: &str) -> Option<String> {
+    url.strip_prefix("https://ffasante.netlify.app/").map(|rest| format!("https://ffasante.pages.dev/{rest}"))
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Link { label: String, url: String, #[serde(default)] launcher_only: bool }
@@ -57,6 +68,7 @@ fn data_dir(app: &AppHandle) -> Res<PathBuf> {
 }
 fn web_dir(app: &AppHandle, id: &str) -> Res<PathBuf> { Ok(data_dir(app)?.join("webdata").join(safe(id))) }
 fn icon_path(app: &AppHandle, id: &str) -> Res<PathBuf> { Ok(data_dir(app)?.join("icons").join(format!("{}.ico", safe(id)))) }
+fn is_ico(b: &[u8]) -> bool { b.len() > 4 && b[..4] == [0, 0, 1, 0] }
 fn safe(id: &str) -> String { id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect() }
 
 fn load_state(app: &AppHandle) -> State {
@@ -177,17 +189,25 @@ async fn app_version(url: String) -> Option<String> {
 async fn install(app: AppHandle, item: App, desktop: bool) -> Res<()> {
     if !item.open.starts_with("https://") { return Err("This app's address is not a secure (https) address.".into()); }
     let ico = icon_path(&app, &item.id)?;
-    if !item.ico.is_empty() && item.ico.starts_with("https://") {
-        if let Ok(r) = client()?.get(&item.ico).send().await {
-            if r.status().is_success() {
-                if let Ok(b) = r.bytes().await {
-                    if b.len() > 4 && b[..4] == [0, 0, 1, 0] {
-                        if let Some(p) = ico.parent() { fs::create_dir_all(p).map_err(e)?; }
-                        fs::write(&ico, &b).map_err(e)?;
+    let mut got: Option<Vec<u8>> = None;
+    if item.ico.starts_with("https://") {
+        let c = client()?;
+        let mut urls = vec![item.ico.clone()];
+        if let Some(m) = mirror_of(&item.ico) { urls.push(m); }
+        for u in urls {
+            if let Ok(r) = c.get(&u).send().await {
+                if r.status().is_success() {
+                    if let Ok(b) = r.bytes().await {
+                        if is_ico(&b) { got = Some(b.to_vec()); break; }
                     }
                 }
             }
         }
+    }
+    if got.is_none() { got = built_in_ico(&item.id).map(|b| b.to_vec()); }
+    if let Some(b) = got {
+        if let Some(p) = ico.parent() { fs::create_dir_all(p).map_err(e)?; }
+        fs::write(&ico, &b).map_err(e)?;
     }
     let icon = ico.exists().then_some(&ico);
     let menu = start_menu_dir().ok_or("The Start menu folder was not found.")?;
@@ -317,6 +337,8 @@ mod tests {
     use super::*;
     #[test] fn versions() { assert!(newer("1.0.1", "1.0.0")); assert!(newer("v2.0.0", "1.9.9")); assert!(!newer("1.0.0", "1.0.0")); assert!(!newer("0.9", "1.0.0")); }
     #[test] fn ids_are_safe() { assert_eq!(safe("../x y"), "xy"); assert_eq!(safe("time-master_2"), "time-master_2"); }
+    #[test] fn built_in_icons() { for id in ["timemaster", "voxpulse"] { assert!(is_ico(built_in_ico(id).unwrap())); } assert!(built_in_ico("x").is_none()); }
+    #[test] fn mirrors() { assert_eq!(mirror_of("https://ffasante.netlify.app/assets/img/a.ico").as_deref(), Some("https://ffasante.pages.dev/assets/img/a.ico")); assert!(mirror_of("https://x.org/a").is_none()); }
     #[test] fn link_names() { assert_eq!(link_name("A:B/C"), "ABC.lnk"); }
     #[test] fn args() { let a: Vec<String> = ["x", "--app", "voxpulse"].iter().map(|s| s.to_string()).collect(); assert_eq!(app_arg(&a).as_deref(), Some("voxpulse")); }
     #[test] fn built_in_catalog_parses() { let c: Catalog = serde_json::from_str(BUILT_IN).unwrap(); assert!(c.apps.len() >= 2); assert!(c.apps.iter().all(|a| a.open.starts_with("https://"))); }
