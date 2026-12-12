@@ -1,5 +1,8 @@
 # Changelog
 
+## [1.2.0] - 2026-12-12
+- The name is spelled LetxCode, as it should be: LetxCode Apps. After the update, your apps, sign-ins and desktop icons stay as they were; the Start menu entries move to a LetxCode Apps folder, and the LextCode Apps program removes itself. Computers still on Freeman Apps move straight to LetxCode Apps. The website button opens letxcode.netlify.app.
+
 ## [1.1.0] - 2026-12-12
 - Freeman Apps is now LextCode Apps. After the update, your apps, sign-ins and desktop icons stay as they were; the Start menu entries move to a LextCode Apps folder, and the old Freeman Apps program removes itself. A new button, Ask LextCode to build something, opens the LextCode website.
 
