@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "updated": "2026-12-12",
+  "owner": "Felix Freeman Asante",
+  "site": "https://ffasante.netlify.app",
+  "launcher": {
+    "name": "Freeman Apps",
+    "repo": "https://github.com/Zilentzoul/freeman-apps",
+    "latest": "https://github.com/Zilentzoul/freeman-apps/releases/latest/download/latest.json"
+  },
+  "apps": [
+    {
+      "id": "timemaster",
+      "name": "TimeMaster",
+      "tagline": "School timetables, built in minutes and on every phone.",
+      "colour": "#3b4fd8",
+      "icon": "https://ffasante.netlify.app/assets/img/timemaster-icon.png",
+      "ico": "https://ffasante.netlify.app/assets/img/timemaster.ico",
+      "open": "https://fka-tmaster.netlify.app",
+      "mirror": "https://timemas.pages.dev",
+      "version_url": "https://fka-tmaster.netlify.app/assets/version.json",
+      "links": [
+        {
+          "label": "Control Room (owner)",
+          "url": "https://fka-tmaster-control.netlify.app",
+          "launcher_only": true
+        }
+      ]
+    },
+    {
+      "id": "voxpulse",
+      "name": "VoxPulse",
+      "tagline": "Online school elections, counted live and never traced.",
+      "colour": "#0f766e",
+      "icon": "https://ffasante.netlify.app/assets/img/voxpulse-icon.png",
+      "ico": "https://ffasante.netlify.app/assets/img/voxpulse.ico",
+      "open": "https://fka-voxpulse.netlify.app",
+      "mirror": "https://fka-voxpulse.pages.dev",
+      "version_url": "https://fka-voxpulse.netlify.app/assets/version.json",
+      "links": [
+        {
+          "label": "Engine Room (owner)",
+          "url": "https://fka-voxpulse-engine.netlify.app",
+          "launcher_only": true
+        }
+      ]
+    }
+  ]
+}

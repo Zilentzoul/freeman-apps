@@ -1,0 +1,323 @@
+//! Freeman Apps: installs, opens, updates and removes Felix Freeman Asante's apps on Windows.
+//!
+//! Each app is a web app, so "installing" one gives it a Start menu entry (and a desktop icon if wanted) that opens
+//! it in its own window, with its own saved sign-ins kept apart from every other app. The apps update themselves:
+//! every opening loads the latest version. Freeman Apps itself checks GitHub for a newer version when it starts.
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_opener::OpenerExt;
+
+const CATALOG_URLS: [&str; 2] = ["https://ffasante.netlify.app/apps.json", "https://ffasante.pages.dev/apps.json"];
+const LATEST_URL: &str = "https://github.com/Zilentzoul/freeman-apps/releases/latest/download/latest.json";
+const BUILT_IN: &str = include_str!("../../ui/apps.json");
+const FOLDER: &str = "Freeman Apps";
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct Link { label: String, url: String, #[serde(default)] launcher_only: bool }
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct App {
+    id: String,
+    name: String,
+    #[serde(default)] tagline: String,
+    #[serde(default)] colour: String,
+    #[serde(default)] icon: String,
+    #[serde(default)] ico: String,
+    open: String,
+    #[serde(default)] mirror: String,
+    #[serde(default)] version_url: String,
+    #[serde(default)] links: Vec<Link>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct Catalog { #[serde(default)] updated: String, apps: Vec<App> }
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct Installed { name: String, open: String, #[serde(default)] mirror: String, desktop: bool, installed: u64 }
+
+#[derive(Serialize, Deserialize, Default, Debug)]
+struct State { installed: BTreeMap<String, Installed>, #[serde(default)] pending_delete: Vec<PathBuf> }
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct Release { version: String, #[serde(default)] notes: String, url: String, sha256: String }
+
+#[derive(Serialize)]
+struct CatalogAnswer { catalog: Catalog, source: &'static str }
+
+type Res<T> = Result<T, String>;
+fn e<E: std::fmt::Display>(x: E) -> String { x.to_string() }
+
+fn data_dir(app: &AppHandle) -> Res<PathBuf> {
+    let d = app.path().app_local_data_dir().map_err(e)?;
+    fs::create_dir_all(&d).map_err(e)?;
+    Ok(d)
+}
+fn web_dir(app: &AppHandle, id: &str) -> Res<PathBuf> { Ok(data_dir(app)?.join("webdata").join(safe(id))) }
+fn icon_path(app: &AppHandle, id: &str) -> Res<PathBuf> { Ok(data_dir(app)?.join("icons").join(format!("{}.ico", safe(id)))) }
+fn safe(id: &str) -> String { id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect() }
+
+fn load_state(app: &AppHandle) -> State {
+    data_dir(app).ok()
+        .and_then(|d| fs::read(d.join("state.json")).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+fn save_state(app: &AppHandle, s: &State) -> Res<()> {
+    let d = data_dir(app)?;
+    let tmp = d.join("state.json.part");
+    fs::write(&tmp, serde_json::to_vec_pretty(s).map_err(e)?).map_err(e)?;
+    fs::rename(tmp, d.join("state.json")).map_err(e)
+}
+fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+
+fn client() -> Res<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .user_agent(concat!("FreemanApps/", env!("CARGO_PKG_VERSION")))
+        .build().map_err(e)
+}
+
+/// Start menu folder for the apps (current user) and the desktop.
+fn start_menu_dir() -> Option<PathBuf> { dirs::data_dir().map(|d| d.join("Microsoft").join("Windows").join("Start Menu").join("Programs").join(FOLDER)) }
+fn desktop_dir() -> Option<PathBuf> { dirs::desktop_dir() }
+fn link_name(name: &str) -> String { format!("{}.lnk", name.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "")) }
+
+#[cfg(windows)]
+fn make_shortcut(at: &PathBuf, id: &str, name: &str, icon: Option<&PathBuf>) -> Res<()> {
+    let exe = std::env::current_exe().map_err(e)?;
+    let mut sl = mslnk::ShellLink::new(&exe).map_err(|x| format!("{x:?}"))?;
+    sl.set_arguments(Some(format!("--app {}", safe(id))));
+    sl.set_name(Some(format!("Open {name}")));
+    if let Some(dir) = exe.parent() { sl.set_working_dir(Some(dir.to_string_lossy().into_owned())); }
+    if let Some(i) = icon { sl.set_icon_location(Some(i.to_string_lossy().into_owned())); }
+    if let Some(p) = at.parent() { fs::create_dir_all(p).map_err(e)?; }
+    sl.create_lnk(at).map_err(|x| format!("{x:?}"))
+}
+#[cfg(not(windows))]
+fn make_shortcut(_at: &PathBuf, _id: &str, _name: &str, _icon: Option<&PathBuf>) -> Res<()> { Ok(()) }
+
+fn remove_shortcuts(name: &str) {
+    for dir in [start_menu_dir(), desktop_dir()].into_iter().flatten() {
+        let _ = fs::remove_file(dir.join(link_name(name)));
+    }
+}
+
+/// Folders that could not be deleted while an app was open are tried again here, at the next start.
+fn retry_pending(app: &AppHandle) {
+    let mut s = load_state(app);
+    if s.pending_delete.is_empty() { return; }
+    s.pending_delete.retain(|p| p.exists() && fs::remove_dir_all(p).is_err());
+    let _ = save_state(app, &s);
+}
+
+fn open_window(app: &AppHandle, id: &str, name: &str, url: &str) -> Res<()> {
+    let label = format!("app-{}", safe(id));
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.unminimize();
+        return w.set_focus().map_err(e);
+    }
+    let parsed: tauri::Url = url.parse().map_err(e)?;
+    let opener = app.clone();
+    let mut b = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
+        .title(name)
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(360.0, 560.0)
+        .data_directory(web_dir(app, id)?)
+        .on_new_window(move |u, _features| {
+            // Links that open a new tab (Paystack checkout, user guides) go to the person's normal browser.
+            let _ = opener.opener().open_url(u.as_str(), None::<&str>);
+            tauri::webview::NewWindowResponse::Deny
+        });
+    if let Ok(p) = icon_path(app, id) {
+        if p.exists() { if let Ok(img) = tauri::image::Image::from_path(&p) { b = b.icon(img).map_err(e)?; } }
+    }
+    b.build().map(|_| ()).map_err(e)
+}
+
+// ---------------- Commands the window calls ----------------
+
+#[tauri::command]
+async fn catalog(app: AppHandle) -> Res<CatalogAnswer> {
+    let c = client()?;
+    for u in CATALOG_URLS {
+        if let Ok(r) = c.get(u).send().await {
+            if r.status().is_success() {
+                if let Ok(cat) = r.json::<Catalog>().await {
+                    if !cat.apps.is_empty() {
+                        if let Ok(d) = data_dir(&app) { let _ = fs::write(d.join("catalog.json"), serde_json::to_vec(&cat).unwrap_or_default()); }
+                        return Ok(CatalogAnswer { catalog: cat, source: "online" });
+                    }
+                }
+            }
+        }
+    }
+    if let Some(cat) = data_dir(&app).ok().and_then(|d| fs::read(d.join("catalog.json")).ok()).and_then(|b| serde_json::from_slice::<Catalog>(&b).ok()) {
+        return Ok(CatalogAnswer { catalog: cat, source: "saved" });
+    }
+    Ok(CatalogAnswer { catalog: serde_json::from_str(BUILT_IN).map_err(e)?, source: "built-in" })
+}
+
+#[derive(Serialize)]
+struct StateAnswer { installed: BTreeMap<String, Installed>, version: &'static str }
+
+#[tauri::command]
+fn state(app: AppHandle) -> StateAnswer { StateAnswer { installed: load_state(&app).installed, version: env!("CARGO_PKG_VERSION") } }
+
+#[tauri::command]
+async fn app_version(url: String) -> Option<String> {
+    if !url.starts_with("https://") { return None; }
+    let v: serde_json::Value = client().ok()?.get(format!("{url}?v={}", now())).send().await.ok()?.json().await.ok()?;
+    v.get("version").and_then(|x| x.as_str()).map(String::from)
+}
+
+#[tauri::command]
+async fn install(app: AppHandle, item: App, desktop: bool) -> Res<()> {
+    if !item.open.starts_with("https://") { return Err("This app's address is not a secure (https) address.".into()); }
+    let ico = icon_path(&app, &item.id)?;
+    if !item.ico.is_empty() && item.ico.starts_with("https://") {
+        if let Ok(r) = client()?.get(&item.ico).send().await {
+            if r.status().is_success() {
+                if let Ok(b) = r.bytes().await {
+                    if b.len() > 4 && b[..4] == [0, 0, 1, 0] {
+                        if let Some(p) = ico.parent() { fs::create_dir_all(p).map_err(e)?; }
+                        fs::write(&ico, &b).map_err(e)?;
+                    }
+                }
+            }
+        }
+    }
+    let icon = ico.exists().then_some(&ico);
+    let menu = start_menu_dir().ok_or("The Start menu folder was not found.")?;
+    make_shortcut(&menu.join(link_name(&item.name)), &item.id, &item.name, icon)?;
+    if desktop {
+        if let Some(d) = desktop_dir() { make_shortcut(&d.join(link_name(&item.name)), &item.id, &item.name, icon)?; }
+    }
+    let mut s = load_state(&app);
+    s.installed.insert(item.id.clone(), Installed { name: item.name, open: item.open, mirror: item.mirror, desktop, installed: now() });
+    save_state(&app, &s)
+}
+
+#[tauri::command]
+fn uninstall(app: AppHandle, id: String) -> Res<()> {
+    let mut s = load_state(&app);
+    let Some(rec) = s.installed.remove(&id) else { return Ok(()) };
+    if let Some(w) = app.get_webview_window(&format!("app-{}", safe(&id))) { let _ = w.destroy(); }
+    remove_shortcuts(&rec.name);
+    let _ = fs::remove_file(icon_path(&app, &id)?);
+    // The app's own window data, and that of its extra windows (an owner's room is "<id>-<label>").
+    let root = data_dir(&app)?.join("webdata");
+    let prefix = format!("{}-", safe(&id));
+    let mut dirs = vec![web_dir(&app, &id)?];
+    if let Ok(rd) = fs::read_dir(&root) {
+        for d in rd.flatten() { if d.file_name().to_string_lossy().starts_with(&prefix) { dirs.push(d.path()); } }
+    }
+    for w in app.webview_windows().into_values() { if w.label().starts_with(&format!("app-{prefix}")) { let _ = w.destroy(); } }
+    for web in dirs { if web.exists() && fs::remove_dir_all(&web).is_err() { s.pending_delete.push(web); } }
+    save_state(&app, &s)
+}
+
+#[tauri::command]
+fn uninstall_all(app: AppHandle) -> Res<usize> {
+    let ids: Vec<String> = load_state(&app).installed.keys().cloned().collect();
+    for id in &ids { uninstall(app.clone(), id.clone())?; }
+    if let Some(m) = start_menu_dir() { let _ = fs::remove_dir(m); }
+    Ok(ids.len())
+}
+
+#[tauri::command]
+fn open_app(app: AppHandle, id: String, name: String, url: String) -> Res<()> {
+    if !url.starts_with("https://") { return Err("Only secure (https) addresses open here.".into()); }
+    open_window(&app, &id, &name, &url)
+}
+
+#[tauri::command]
+fn open_in_browser(app: AppHandle, url: String) -> Res<()> {
+    if !url.starts_with("https://") { return Err("Only secure (https) addresses open here.".into()); }
+    app.opener().open_url(url, None::<&str>).map_err(e)
+}
+
+fn newer(a: &str, b: &str) -> bool {
+    let p = |s: &str| s.trim_start_matches('v').split('.').map(|x| x.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    p(a) > p(b)
+}
+
+#[tauri::command]
+async fn check_update() -> Res<Option<Release>> {
+    let r = client()?.get(LATEST_URL).send().await.map_err(e)?;
+    if !r.status().is_success() { return Ok(None); }
+    let rel: Release = r.json().await.map_err(e)?;
+    Ok(newer(&rel.version, env!("CARGO_PKG_VERSION")).then_some(rel))
+}
+
+#[tauri::command]
+async fn apply_update(app: AppHandle, release: Release) -> Res<()> {
+    if !release.url.starts_with("https://github.com/Zilentzoul/freeman-apps/releases/") {
+        return Err("The update does not come from Freeman Apps' own releases, so it was not installed.".into());
+    }
+    let bytes = client()?.get(&release.url).timeout(Duration::from_secs(600)).send().await.map_err(e)?.error_for_status().map_err(e)?.bytes().await.map_err(e)?;
+    let got = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    if !got.eq_ignore_ascii_case(release.sha256.trim()) {
+        return Err("The download did not match its published fingerprint, so it was not installed. Try again later.".into());
+    }
+    let path = std::env::temp_dir().join(format!("FreemanApps-setup-{}.exe", release.version));
+    fs::write(&path, &bytes).map_err(e)?;
+    std::process::Command::new(&path).spawn().map_err(e)?;
+    app.exit(0);
+    Ok(())
+}
+
+fn app_arg(args: &[String]) -> Option<String> {
+    args.iter().position(|a| a == "--app").and_then(|i| args.get(i + 1)).map(|s| safe(s))
+}
+
+fn handle_args(app: &AppHandle, args: &[String]) -> bool {
+    if args.iter().any(|a| a == "--cleanup") {
+        // Run by the uninstaller: take away every app's shortcuts, data and the Start menu folder.
+        let _ = uninstall_all(app.clone());
+        if let Ok(d) = data_dir(app) { let _ = fs::remove_dir_all(d); }
+        app.exit(0);
+        return true;
+    }
+    if let Some(id) = app_arg(args) {
+        if let Some(rec) = load_state(app).installed.get(&id).cloned() {
+            if open_window(app, &id, &rec.name, &rec.open).is_ok() { return true; }
+        }
+    }
+    false
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") { let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if !handle_args(app, &argv) { show_main(app); }
+        }))
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            retry_pending(&handle);
+            let args: Vec<String> = std::env::args().collect();
+            if !handle_args(&handle, &args) { show_main(&handle); }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![catalog, state, app_version, install, uninstall, uninstall_all, open_app, open_in_browser, check_update, apply_update])
+        .run(tauri::generate_context!())
+        .expect("Freeman Apps could not start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn versions() { assert!(newer("1.0.1", "1.0.0")); assert!(newer("v2.0.0", "1.9.9")); assert!(!newer("1.0.0", "1.0.0")); assert!(!newer("0.9", "1.0.0")); }
+    #[test] fn ids_are_safe() { assert_eq!(safe("../x y"), "xy"); assert_eq!(safe("time-master_2"), "time-master_2"); }
+    #[test] fn link_names() { assert_eq!(link_name("A:B/C"), "ABC.lnk"); }
+    #[test] fn args() { let a: Vec<String> = ["x", "--app", "voxpulse"].iter().map(|s| s.to_string()).collect(); assert_eq!(app_arg(&a).as_deref(), Some("voxpulse")); }
+    #[test] fn built_in_catalog_parses() { let c: Catalog = serde_json::from_str(BUILT_IN).unwrap(); assert!(c.apps.len() >= 2); assert!(c.apps.iter().all(|a| a.open.starts_with("https://"))); }
+}

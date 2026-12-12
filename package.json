@@ -1,0 +1,13 @@
+{
+  "name": "freeman-apps",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Freeman Apps: installs, opens, updates and removes Felix Freeman Asante's apps on Windows.",
+  "scripts": {
+    "tauri": "tauri",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

@@ -1,0 +1,76 @@
+name: Build and release
+
+# Every push to main that changes the version builds the Windows installer and publishes it as a release.
+# Freeman Apps on people's computers reads latest.json from the newest release to offer the update.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux libraries for the tests
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - name: Versions agree
+        run: |
+          C=$(grep -m1 '^version' src-tauri/Cargo.toml | cut -d'"' -f2)
+          T=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          P=$(node -p "require('./package.json').version")
+          echo "Cargo $C, tauri.conf $T, package.json $P"
+          test "$C" = "$T" && test "$T" = "$P"
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - run: node scripts/check-ui.mjs
+
+  release:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is this version already released?
+        id: v
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" >/dev/null 2>&1; then echo "skip=true" >> "$GITHUB_OUTPUT"; else echo "skip=false" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@v4
+        if: steps.v.outputs.skip == 'false'
+        with: { node-version: 20 }
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.v.outputs.skip == 'false'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.v.outputs.skip == 'false'
+        with: { workspaces: src-tauri }
+      - name: Build the installer
+        if: steps.v.outputs.skip == 'false'
+        run: |
+          npm ci
+          npx tauri build
+      - name: Name, fingerprint and publish
+        if: steps.v.outputs.skip == 'false'
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=${{ steps.v.outputs.version }}
+          mkdir out
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe out/FreemanApps-setup-x64.exe
+          SHA=$(sha256sum out/FreemanApps-setup-x64.exe | cut -d' ' -f1)
+          NOTES=$(node scripts/notes.mjs "$V")
+          node -e "require('fs').writeFileSync('out/latest.json', JSON.stringify({version:'$V',notes:process.argv[1],url:'https://github.com/${{ github.repository }}/releases/download/v$V/FreemanApps-setup-x64.exe',sha256:'$SHA'},null,2))" "$NOTES"
+          echo "$SHA  FreemanApps-setup-x64.exe" > out/SHA256SUMS.txt
+          ls -l out; cat out/latest.json
+          gh release create "v$V" out/* --target "$GITHUB_SHA" --title "Freeman Apps $V" --notes "$NOTES
+
+          Download **FreemanApps-setup-x64.exe**, open it, and follow the steps. Windows 10 or 11, 64-bit.
+
+          SHA-256: \`$SHA\`"

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Freeman Apps",
+  "version": "1.0.0",
+  "identifier": "app.freeman.apps",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Freeman Apps",
+        "width": 980,
+        "height": 720,
+        "minWidth": 420,
+        "minHeight": 520,
+        "visible": false,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' https: data:; style-src 'self'; font-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Felix Freeman Asante",
+    "copyright": "Felix Freeman Asante",
+    "category": "Education",
+    "shortDescription": "Install, open, update and remove Felix Freeman Asante's apps",
+    "longDescription": "Freeman Apps installs VoxPulse, TimeMaster and every other app by Felix Freeman Asante on Windows: one click to install, each app in its own window with its own Start menu entry, always the latest version, and one place to uninstall.",
+    "homepage": "https://ffasante.netlify.app",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico", "icons/icon.png"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "./windows/hooks.nsh"
+      }
+    }
+  }
+}

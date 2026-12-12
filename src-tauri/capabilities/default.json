@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The Freeman Apps window may call its own commands. App windows (external sites) get nothing.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
