@@ -1,6 +1,6 @@
 [package]
 name = "freeman-apps"
-version = "1.0.1"
+version = "1.1.0"
 description = "Freeman Apps: install, open, update and remove Felix Freeman Asante's apps"
 authors = ["Felix Freeman Asante"]
 edition = "2021"

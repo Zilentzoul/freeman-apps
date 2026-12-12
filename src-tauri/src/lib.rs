@@ -1,8 +1,8 @@
-//! Freeman Apps: installs, opens, updates and removes Felix Freeman Asante's apps on Windows.
+//! LextCode Apps (called Freeman Apps before 1.1.0): installs, opens, updates and removes LextCode's apps on Windows.
 //!
 //! Each app is a web app, so "installing" one gives it a Start menu entry (and a desktop icon if wanted) that opens
 //! it in its own window, with its own saved sign-ins kept apart from every other app. The apps update themselves:
-//! every opening loads the latest version. Freeman Apps itself checks GitHub for a newer version when it starts.
+//! every opening loads the latest version. LextCode Apps itself checks GitHub for a newer version when it starts.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -11,9 +11,13 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
 const CATALOG_URLS: [&str; 2] = ["https://ffasante.netlify.app/apps.json", "https://ffasante.pages.dev/apps.json"];
+/// Where installers may come from: this repository, and the LextCode organisation's copy if it moves there.
+const RELEASE_PREFIXES: [&str; 2] = ["https://github.com/Zilentzoul/freeman-apps/releases/", "https://github.com/LextCode/lextcode-apps/releases/"];
 const LATEST_URL: &str = "https://github.com/Zilentzoul/freeman-apps/releases/latest/download/latest.json";
 const BUILT_IN: &str = include_str!("../../ui/apps.json");
-const FOLDER: &str = "Freeman Apps";
+const FOLDER: &str = "LextCode Apps";
+/// The name this app had before 1.1.0. Same identifier, so the saved apps and sign-ins carry over.
+const OLD_NAME: &str = "Freeman Apps";
 /// Icons for the apps this version knows, used when the website's copy cannot be downloaded.
 fn built_in_ico(id: &str) -> Option<&'static [u8]> {
     match id {
@@ -50,7 +54,7 @@ struct Catalog { #[serde(default)] updated: String, apps: Vec<App> }
 struct Installed { name: String, open: String, #[serde(default)] mirror: String, desktop: bool, installed: u64 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
-struct State { installed: BTreeMap<String, Installed>, #[serde(default)] pending_delete: Vec<PathBuf> }
+struct State { installed: BTreeMap<String, Installed>, #[serde(default)] pending_delete: Vec<PathBuf>, #[serde(default)] renamed_to_lextcode: bool }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Release { version: String, #[serde(default)] notes: String, url: String, sha256: String }
@@ -88,12 +92,13 @@ fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EP
 fn client() -> Res<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
-        .user_agent(concat!("FreemanApps/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("LextCodeApps/", env!("CARGO_PKG_VERSION")))
         .build().map_err(e)
 }
 
 /// Start menu folder for the apps (current user) and the desktop.
-fn start_menu_dir() -> Option<PathBuf> { dirs::data_dir().map(|d| d.join("Microsoft").join("Windows").join("Start Menu").join("Programs").join(FOLDER)) }
+fn programs_dir() -> Option<PathBuf> { dirs::data_dir().map(|d| d.join("Microsoft").join("Windows").join("Start Menu").join("Programs")) }
+fn start_menu_dir() -> Option<PathBuf> { programs_dir().map(|p| p.join(FOLDER)) }
 fn desktop_dir() -> Option<PathBuf> { dirs::desktop_dir() }
 fn link_name(name: &str) -> String { format!("{}.lnk", name.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "")) }
 
@@ -122,6 +127,28 @@ fn retry_pending(app: &AppHandle) {
     let mut s = load_state(app);
     if s.pending_delete.is_empty() { return; }
     s.pending_delete.retain(|p| p.exists() && fs::remove_dir_all(p).is_err());
+    let _ = save_state(app, &s);
+}
+
+/// Freeman Apps became LextCode Apps in 1.1.0. On the first start after the update: point every app's Start menu
+/// entry and desktop icon at this program, and take away the old program and its shortcuts (not its data, which is shared).
+fn move_from_freeman_apps(app: &AppHandle) {
+    let mut s = load_state(app);
+    if s.renamed_to_lextcode { return; }
+    for (id, rec) in &s.installed {
+        let icon = icon_path(app, id).ok().filter(|p| p.exists());
+        if let Some(m) = start_menu_dir() { let _ = make_shortcut(&m.join(link_name(&rec.name)), id, &rec.name, icon.as_ref()); }
+        if rec.desktop { if let Some(d) = desktop_dir() { let _ = make_shortcut(&d.join(link_name(&rec.name)), id, &rec.name, icon.as_ref()); } }
+    }
+    if let Some(p) = programs_dir() { let _ = fs::remove_dir_all(p.join(OLD_NAME)); let _ = fs::remove_file(p.join(format!("{OLD_NAME}.lnk"))); }
+    if let Some(d) = desktop_dir() { let _ = fs::remove_file(d.join(format!("{OLD_NAME}.lnk"))); }
+    #[cfg(windows)]
+    if let Some(local) = dirs::data_local_dir() {
+        // /UPDATE keeps the old uninstaller from running its clean-up, which would delete the shared data.
+        let un = local.join(OLD_NAME).join("uninstall.exe");
+        if un.exists() { let _ = std::process::Command::new(un).args(["/S", "/UPDATE"]).spawn(); }
+    }
+    s.renamed_to_lextcode = true;
     let _ = save_state(app, &s);
 }
 
@@ -274,15 +301,15 @@ async fn check_update() -> Res<Option<Release>> {
 
 #[tauri::command]
 async fn apply_update(app: AppHandle, release: Release) -> Res<()> {
-    if !release.url.starts_with("https://github.com/Zilentzoul/freeman-apps/releases/") {
-        return Err("The update does not come from Freeman Apps' own releases, so it was not installed.".into());
+    if !RELEASE_PREFIXES.iter().any(|p| release.url.starts_with(p)) {
+        return Err("The update does not come from LextCode Apps' own releases, so it was not installed.".into());
     }
     let bytes = client()?.get(&release.url).timeout(Duration::from_secs(600)).send().await.map_err(e)?.error_for_status().map_err(e)?.bytes().await.map_err(e)?;
     let got = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
     if !got.eq_ignore_ascii_case(release.sha256.trim()) {
         return Err("The download did not match its published fingerprint, so it was not installed. Try again later.".into());
     }
-    let path = std::env::temp_dir().join(format!("FreemanApps-setup-{}.exe", release.version));
+    let path = std::env::temp_dir().join(format!("LextCodeApps-setup-{}.exe", release.version));
     fs::write(&path, &bytes).map_err(e)?;
     std::process::Command::new(&path).spawn().map_err(e)?;
     app.exit(0);
@@ -323,18 +350,21 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             retry_pending(&handle);
+            move_from_freeman_apps(&handle);
             let args: Vec<String> = std::env::args().collect();
             if !handle_args(&handle, &args) { show_main(&handle); }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![catalog, state, app_version, install, uninstall, uninstall_all, open_app, open_in_browser, check_update, apply_update])
         .run(tauri::generate_context!())
-        .expect("Freeman Apps could not start");
+        .expect("LextCode Apps could not start");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn update_sources() { assert!(RELEASE_PREFIXES.iter().any(|p| "https://github.com/Zilentzoul/freeman-apps/releases/download/v1.1.0/LextCodeApps-setup-x64.exe".starts_with(p))); assert!(!RELEASE_PREFIXES.iter().any(|p| "https://evil.example/x.exe".starts_with(p))); }
+    #[test] fn renamed_flag_defaults_off() { let s: State = serde_json::from_str(r#"{"installed":{}}"#).unwrap(); assert!(!s.renamed_to_lextcode); }
     #[test] fn versions() { assert!(newer("1.0.1", "1.0.0")); assert!(newer("v2.0.0", "1.9.9")); assert!(!newer("1.0.0", "1.0.0")); assert!(!newer("0.9", "1.0.0")); }
     #[test] fn ids_are_safe() { assert_eq!(safe("../x y"), "xy"); assert_eq!(safe("time-master_2"), "time-master_2"); }
     #[test] fn built_in_icons() { for id in ["timemaster", "voxpulse"] { assert!(is_ico(built_in_ico(id).unwrap())); } assert!(built_in_ico("x").is_none()); }

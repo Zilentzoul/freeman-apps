@@ -1,7 +1,7 @@
 name: Build and release
 
 # Every push to main that changes the version builds the Windows installer and publishes it as a release.
-# Freeman Apps on people's computers reads latest.json from the newest release to offer the update.
+# LextCode Apps (Freeman Apps before 1.1.0) on people's computers reads latest.json from the newest release to offer the update.
 on:
   push:
     branches: [main]
@@ -63,14 +63,16 @@ jobs:
         run: |
           V=${{ steps.v.outputs.version }}
           mkdir out
-          cp src-tauri/target/release/bundle/nsis/*-setup.exe out/FreemanApps-setup-x64.exe
-          SHA=$(sha256sum out/FreemanApps-setup-x64.exe | cut -d' ' -f1)
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe out/LextCodeApps-setup-x64.exe
+          # The old name too, so download links made before 1.1.0 keep working.
+          cp out/LextCodeApps-setup-x64.exe out/FreemanApps-setup-x64.exe
+          SHA=$(sha256sum out/LextCodeApps-setup-x64.exe | cut -d' ' -f1)
           NOTES=$(node scripts/notes.mjs "$V")
-          node -e "require('fs').writeFileSync('out/latest.json', JSON.stringify({version:'$V',notes:process.argv[1],url:'https://github.com/${{ github.repository }}/releases/download/v$V/FreemanApps-setup-x64.exe',sha256:'$SHA'},null,2))" "$NOTES"
-          echo "$SHA  FreemanApps-setup-x64.exe" > out/SHA256SUMS.txt
+          node -e "require('fs').writeFileSync('out/latest.json', JSON.stringify({version:'$V',notes:process.argv[1],url:'https://github.com/${{ github.repository }}/releases/download/v$V/LextCodeApps-setup-x64.exe',sha256:'$SHA'},null,2))" "$NOTES"
+          printf "%s  LextCodeApps-setup-x64.exe\n%s  FreemanApps-setup-x64.exe\n" "$SHA" "$SHA" > out/SHA256SUMS.txt
           ls -l out; cat out/latest.json
-          gh release create "v$V" out/* --target "$GITHUB_SHA" --title "Freeman Apps $V" --notes "$NOTES
+          gh release create "v$V" out/* --target "$GITHUB_SHA" --title "LextCode Apps $V" --notes "$NOTES
 
-          Download **FreemanApps-setup-x64.exe**, open it, and follow the steps. Windows 10 or 11, 64-bit.
+          Download **LextCodeApps-setup-x64.exe**, open it, and follow the steps. Windows 10 or 11, 64-bit.
 
           SHA-256: \`$SHA\`"

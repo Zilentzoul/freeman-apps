@@ -1,7 +1,7 @@
 // The Freeman Apps window. Everything that touches the computer happens in Rust (src-tauri/src/lib.rs).
 const { invoke } = window.__TAURI__.core;
 const $ = s => document.querySelector(s);
-const SITE = 'https://ffasante.netlify.app';
+const SITE = 'https://lextcode.netlify.app';
 let apps = [], installed = {}, busy = false;
 
 const el = (tag, attrs = {}, ...kids) => {
@@ -69,7 +69,7 @@ function render() {
   }
 }
 
-async function reloadState() { const s = await invoke('state'); installed = s.installed || {}; $('#ver').textContent = `Freeman Apps ${s.version}`; render(); }
+async function reloadState() { const s = await invoke('state'); installed = s.installed || {}; $('#ver').textContent = `LextCode Apps ${s.version}`; render(); }
 
 async function loadCatalog() {
   $('#refresh').disabled = true;
@@ -87,10 +87,10 @@ async function loadCatalog() {
 async function checkUpdate() {
   try {
     const rel = await invoke('check_update'); if (!rel) return;
-    $('#update-text').textContent = `Freeman Apps ${rel.version} is ready.${rel.notes ? ' ' + rel.notes : ''}`;
+    $('#update-text').textContent = `LextCode Apps ${rel.version} is ready.${rel.notes ? ' ' + rel.notes : ''}`;
     $('#update').classList.remove('hide');
     $('#update-go').onclick = async () => {
-      $('#update-go').disabled = true; $('#update-text').textContent = `Downloading Freeman Apps ${rel.version}…`;
+      $('#update-go').disabled = true; $('#update-text').textContent = `Downloading LextCode Apps ${rel.version}…`;
       try { await invoke('apply_update', { release: rel }); }
       catch (err) { $('#update-text').textContent = String(err); $('#update-go').disabled = false; }
     };
@@ -99,9 +99,10 @@ async function checkUpdate() {
 
 $('#refresh').addEventListener('click', loadCatalog);
 $('#site').addEventListener('click', () => invoke('open_in_browser', { url: SITE }));
+$('#talk').addEventListener('click', () => invoke('open_in_browser', { url: SITE + '/#start' }));
 $('#remove-all').addEventListener('click', async () => {
   if (!Object.keys(installed).length) return;
-  if (await confirmBox('Uninstall all apps?', 'This removes every app installed by Freeman Apps from this computer: Start menu entries, desktop icons and sign-ins. Freeman Apps itself stays.', 'Uninstall all apps')) {
+  if (await confirmBox('Uninstall all apps?', 'This removes every app installed by LextCode Apps from this computer: Start menu entries, desktop icons and sign-ins. LextCode Apps itself stays.', 'Uninstall all apps')) {
     try { const n = await invoke('uninstall_all'); await reloadState(); $('#source').textContent = `${n} app${n === 1 ? '' : 's'} uninstalled.`; $('#source').classList.remove('hide'); }
     catch (err) { $('#source').textContent = String(err); $('#source').classList.remove('hide'); }
   }
