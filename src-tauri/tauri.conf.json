@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "LextCode Apps",
-  "version": "1.1.0",
+  "productName": "LetxCode Apps",
+  "version": "1.2.0",
   "identifier": "app.freeman.apps",
   "build": {
     "frontendDist": "../ui"
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "LextCode Apps",
+        "title": "LetxCode Apps",
         "width": 980,
         "height": 720,
         "minWidth": 420,
@@ -29,12 +29,12 @@
     "targets": [
       "nsis"
     ],
-    "publisher": "LextCode",
-    "copyright": "LextCode",
+    "publisher": "LetxCode",
+    "copyright": "LetxCode",
     "category": "Education",
-    "shortDescription": "Install, open, update and remove LextCode's apps",
-    "longDescription": "LextCode Apps installs TimeMaster, VoxPulse and every other app by LextCode on Windows: one click to install, each app in its own window with its own Start menu entry, always the latest version, and one place to uninstall. It was called Freeman Apps before version 1.1.0.",
-    "homepage": "https://lextcode.netlify.app",
+    "shortDescription": "Install, open, update and remove LetxCode's apps",
+    "longDescription": "LetxCode Apps installs TimeMaster, VoxPulse and every other app by LetxCode on Windows: one click to install, each app in its own window with its own Start menu entry, always the latest version, and one place to uninstall. It was called Freeman Apps before version 1.1.0.",
+    "homepage": "https://letxcode.netlify.app",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
