@@ -18,14 +18,7 @@
       "ico": "https://ffasante.netlify.app/assets/img/timemaster.ico",
       "open": "https://fka-tmaster.netlify.app",
       "mirror": "https://timemas.pages.dev",
-      "version_url": "https://fka-tmaster.netlify.app/assets/version.json",
-      "links": [
-        {
-          "label": "Control Room (owner)",
-          "url": "https://fka-tmaster-control.netlify.app",
-          "launcher_only": true
-        }
-      ]
+      "version_url": "https://fka-tmaster.netlify.app/assets/version.json"
     },
     {
       "id": "voxpulse",
@@ -36,14 +29,7 @@
       "ico": "https://ffasante.netlify.app/assets/img/voxpulse.ico",
       "open": "https://fka-voxpulse.netlify.app",
       "mirror": "https://fka-voxpulse.pages.dev",
-      "version_url": "https://fka-voxpulse.netlify.app/assets/version.json",
-      "links": [
-        {
-          "label": "Engine Room (owner)",
-          "url": "https://fka-voxpulse-engine.netlify.app",
-          "launcher_only": true
-        }
-      ]
+      "version_url": "https://fka-voxpulse.netlify.app/assets/version.json"
     }
   ]
 }
