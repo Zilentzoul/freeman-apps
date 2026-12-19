@@ -50,6 +50,14 @@ function Wait-Window($p, $title, $secs) {
   }
   return $null
 }
+function Dump($why) {
+  Write-Host "--- $why"
+  foreach ($q in @(Get-Process -Name $name -ErrorAction SilentlyContinue)) {
+    Write-Host ("pid {0} started {1:HH:mm:ss} windows: {2}" -f $q.Id, $q.StartTime, ([W]::Visible([uint32]$q.Id) -join ' ; '))
+  }
+  $wv = @(Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue)
+  Write-Host ("msedgewebview2 processes: {0}, {1:N0} MB" -f $wv.Count, (($wv | Measure-Object WorkingSet64 -Sum).Sum / 1MB))
+}
 function Main-Process { Get-Process -Name $name -ErrorAction SilentlyContinue | Sort-Object StartTime | Select-Object -First 1 }
 
 # A computer with TimeMaster installed (example.com stands in for the real site, so the network does not matter).
@@ -63,6 +71,7 @@ New-Item -ItemType Directory -Force $data | Out-Null
 $p = Start-Process -FilePath $Exe -ArgumentList '--app', 'timemaster' -PassThru
 $w = Wait-Window $p 'TimeMaster' 30
 Check 'start-menu-opens' ($null -ne $w) $(if ($w) { "window after $($w.secs) s" } else { 'no TimeMaster window within 30 s' })
+Dump 'after the Start menu launch' 
 
 # 2. The Start menu entry again while it runs: the running copy answers at once and stays responsive.
 $t = [Diagnostics.Stopwatch]::StartNew()
@@ -78,6 +87,7 @@ if ($w) { [void][W]::PostMessage($w.hwnd, 0x10 <#WM_CLOSE#>, [IntPtr]::Zero, [In
 $gone = $false
 for ($i = 0; $i -lt 40; $i++) { if (-not (Get-Process -Name $name -ErrorAction SilentlyContinue)) { $gone = $true; break }; Start-Sleep -Milliseconds 250 }
 $left = @(Get-Process -Name $name -ErrorAction SilentlyContinue).Count
+Dump 'after closing TimeMaster'
 Check 'closing-app-ends-program' $gone "$left copies still running 10 s after the window closed"
 Stop-All
 
@@ -90,7 +100,9 @@ Remove-Item Env:\WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 Start-Sleep 3
 $cdp = node (Join-Path $PSScriptRoot 'cdp-invoke.mjs') 9333 "window.__TAURI__.core.invoke('open_app', { id: 'timemaster', name: 'TimeMaster', url: 'https://example.com/' }).then(() => 'ok', e => 'error: ' + e)" 2>&1
 Write-Host "open_app called: $cdp"
+try { Write-Host ("debugging port pages: " + ((Invoke-RestMethod http://127.0.0.1:9333/json) | ForEach-Object { $_.type + ' ' + $_.url }) -join ' ; ') } catch { Write-Host "debugging port: $_" }
 $w = Wait-Window $p 'TimeMaster' 30
+Dump 'after the Open button'
 Check 'open-button-opens' ($null -ne $w) $(if ($w) { "window after $($w.secs) s" } else { 'no TimeMaster window within 30 s' })
 Check 'responsive-after-open-button' ([W]::Answers($ID, 3000)) 'message window answers WM_NULL within 3 s'
 
