@@ -40,7 +40,7 @@ function Check($label, [bool]$ok, $detail) {
   if (-not $ok) { $script:failed++ }
   Write-Host ("{0}  {1}  {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $label, $detail)
 }
-function Stop-All { Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
+function Stop-All { Get-Process -Name $name, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3 }
 function Wait-Window($p, $title, $secs) {
   $t = [Diagnostics.Stopwatch]::StartNew()
   while ($t.Elapsed.TotalSeconds -lt $secs) {
@@ -65,7 +65,7 @@ Stop-All
 if (Test-Path $data) { Remove-Item $data -Recurse -Force }
 New-Item -ItemType Directory -Force $data | Out-Null
 @{ installed = @{ timemaster = @{ name = 'TimeMaster'; open = 'https://example.com/'; mirror = ''; desktop = $false; installed = 1 } }; pending_delete = @(); renamed_to_lextcode = $true; renamed_to_letxcode = $true } |
-  ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 (Join-Path $data 'state.json')
+  ConvertTo-Json -Depth 5 | ForEach-Object { [IO.File]::WriteAllText((Join-Path $data 'state.json'), $_, (New-Object Text.UTF8Encoding $false)) }  # no BOM, as the program writes it
 
 # 1. The Start menu entry, with nothing running: TimeMaster opens.
 $p = Start-Process -FilePath $Exe -ArgumentList '--app', 'timemaster' -PassThru
