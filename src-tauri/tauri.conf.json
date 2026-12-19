@@ -17,7 +17,8 @@
         "minWidth": 420,
         "minHeight": 520,
         "visible": false,
-        "center": true
+        "center": true,
+        "create": false
       }
     ],
     "security": {

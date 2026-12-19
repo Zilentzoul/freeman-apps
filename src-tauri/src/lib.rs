@@ -282,8 +282,10 @@ fn uninstall_all(app: AppHandle) -> Res<usize> {
     Ok(ids.len())
 }
 
+/// Async on purpose: on Windows, building a window inside a synchronous command deadlocks WebView2, and the whole
+/// program stops answering (1.2.0 and earlier: the Open button froze LetxCode Apps).
 #[tauri::command]
-fn open_app(app: AppHandle, id: String, name: String, url: String) -> Res<()> {
+async fn open_app(app: AppHandle, id: String, name: String, url: String) -> Res<()> {
     if !url.starts_with("https://") { return Err("Only secure (https) addresses open here.".into()); }
     open_window(&app, &id, &name, &url)
 }
@@ -344,15 +346,28 @@ fn handle_args(app: &AppHandle, args: &[String]) -> bool {
     false
 }
 
+/// LetxCode Apps' own window is made only when it is wanted ("create": false in tauri.conf.json). Opening an app from
+/// the Start menu then makes that app's window alone, so closing it ends the program. Before 1.3.0 a hidden main
+/// window kept the program running after every app was closed, and the next Start menu click froze it.
 fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") { let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); }
+    let w = match app.get_webview_window("main") {
+        Some(w) => w,
+        None => {
+            let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main") else { return };
+            match WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) { Ok(w) => w, Err(_) => return }
+        }
+    };
+    let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus();
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if !handle_args(app, &argv) { show_main(app); }
+            // This runs inside a Windows message handler, where building a window deadlocks WebView2: hand it to
+            // another thread, as an async command would. Before 1.3.0 the second Start menu click froze the program.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { if !handle_args(&app, &argv) { show_main(&app); } });
         }))
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -382,5 +397,8 @@ mod tests {
     #[test] fn mirrors() { assert_eq!(mirror_of("https://ffasante.netlify.app/assets/img/a.ico").as_deref(), Some("https://ffasante.pages.dev/assets/img/a.ico")); assert!(mirror_of("https://x.org/a").is_none()); }
     #[test] fn link_names() { assert_eq!(link_name("A:B/C"), "ABC.lnk"); }
     #[test] fn args() { let a: Vec<String> = ["x", "--app", "voxpulse"].iter().map(|s| s.to_string()).collect(); assert_eq!(app_arg(&a).as_deref(), Some("voxpulse")); }
+    /// LetxCode Apps' own window must not be made at start, or opening an app from the Start menu leaves a hidden window
+    /// that keeps the program running after the app is closed. Fails on 1.2.0.
+    #[test] fn main_window_made_only_when_wanted() { let c: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap(); let w = &c["app"]["windows"][0]; assert_eq!(w["label"], "main"); assert_eq!(w["create"], false); }
     #[test] fn built_in_catalog_parses() { let c: Catalog = serde_json::from_str(BUILT_IN).unwrap(); assert!(c.apps.len() >= 2); assert!(c.apps.iter().all(|a| a.open.starts_with("https://"))); }
 }
