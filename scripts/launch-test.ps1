@@ -102,40 +102,43 @@ Check 'responsive-after-reopen' ([W]::Answers($ID, 3000)) 'message window answer
 Stop-All
 
 # 4. LetxCode Apps itself, then its Open TimeMaster button, pressed through Windows UI Automation (in a separate
-#    process, so a program that stops answering cannot stop the test).
-$p = Start-Process -FilePath $Exe -PassThru
-$m = Wait-Window $p 'LetxCode Apps' 30
-Check 'launcher-opens' ($null -ne $m) $(if ($m) { "window after $($m.secs) s" } else { 'no window within 30 s' })
-$job = Start-Job -ArgumentList ([long]$m.hwnd) -ScriptBlock {
-  param($h)
-  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-  $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]$h)
-  $byName = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Open TimeMaster')
-  $byType = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
-  $cond = New-Object Windows.Automation.AndCondition($byName, $byType)
-  for ($i = 0; $i -lt 60; $i++) {
-    $b = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
-    if ($b) {
-      $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-      Start-Sleep 8
-      # What the window says afterwards (its toast reads "TimeMaster is open in its own window." or the error).
-      $said = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
-        ForEach-Object { $_.Current.Name } | Where-Object { $_ -match 'open|error|could not|not' } | Select-Object -Unique -First 6
-      return ('pressed; the window says: ' + ($said -join ' | '))
+#    process, so a program that stops answering cannot stop the test). Five rounds, each from a fresh start.
+for ($round = 1; $round -le 5; $round++) {
+  if ($round -gt 1) { Stop-All }
+  Write-Host "== round $round"
+  $p = Start-Process -FilePath $Exe -PassThru
+  $m = Wait-Window $p 'LetxCode Apps' 30
+  Check "r$round-launcher-opens" ($null -ne $m) $(if ($m) { "window after $($m.secs) s" } else { 'no window within 30 s' })
+  $job = Start-Job -ArgumentList ([long]$m.hwnd) -ScriptBlock {
+    param($h)
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]$h)
+    $byName = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Open TimeMaster')
+    $byType = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+    $cond = New-Object Windows.Automation.AndCondition($byName, $byType)
+    for ($i = 0; $i -lt 60; $i++) {
+      $b = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
+      if ($b) {
+        $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Start-Sleep 8
+        # What the window says afterwards (its toast reads "TimeMaster is open in its own window." or the error).
+        $said = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+          ForEach-Object { $_.Current.Name } | Where-Object { $_ -match 'open|error|could not|not' } | Select-Object -Unique -First 6
+        return ('pressed; the window says: ' + ($said -join ' | '))
+      }
+      Start-Sleep -Milliseconds 500
     }
-    Start-Sleep -Milliseconds 500
+    'button not found'
   }
-  'button not found'
+  $null = Wait-Job $job -Timeout 45
+  Write-Host ("Open TimeMaster: " + $(if ($job.State -eq 'Completed') { Receive-Job $job } else { "UI Automation still waiting ($($job.State))" }))
+  $w = Wait-Window $p 'TimeMaster' 30
+  Dump 'after the Open button'
+  Check "r$round-open-button-opens" ($null -ne $w) $(if ($w) { "window after $($w.secs) s" } else { 'no TimeMaster window within 30 s' })
+  Start-Sleep 6
+  $hung = if ($m) { [W]::IsHungAppWindow($m.hwnd) } else { $true }
+  Check "r$round-launcher-not-hung-after-open-button" (-not $hung) 'Windows does not mark the LetxCode Apps window "Not responding"'
 }
-$null = Wait-Job $job -Timeout 45
-Write-Host ("Open TimeMaster: " + $(if ($job.State -eq 'Completed') { Receive-Job $job } else { "UI Automation still waiting ($($job.State))" }))
-$w = Wait-Window $p 'TimeMaster' 30
-Dump 'after the Open button'
-Check 'open-button-opens' ($null -ne $w) $(if ($w) { "window after $($w.secs) s" } else { 'no TimeMaster window within 30 s' })
-Start-Sleep 6
-$hung = if ($m) { [W]::IsHungAppWindow($m.hwnd) } else { $true }
-Check 'launcher-not-hung-after-open-button' (-not $hung) 'Windows does not mark the LetxCode Apps window "Not responding"'
-
 # 5. Closing TimeMaster leaves LetxCode Apps open (its own window is still showing).
 if ($w) { [void][W]::PostMessage($w.hwnd, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 4 }
 Check 'launcher-stays-after-app-closes' ($null -ne (Wait-Window $p 'LetxCode Apps' 5)) 'LetxCode Apps window still showing'
