@@ -89,18 +89,38 @@ for ($i = 0; $i -lt 40; $i++) { if (-not (Get-Process -Name $name -ErrorAction S
 $left = @(Get-Process -Name $name -ErrorAction SilentlyContinue).Count
 Dump 'after closing TimeMaster'
 Check 'closing-app-ends-program' $gone "$left copies still running 10 s after the window closed"
+
+# 3b. The Start menu entry again after closing TimeMaster (a copy left running answers it, if one is left).
+$p = Start-Process -FilePath $Exe -ArgumentList '--app', 'timemaster' -PassThru
+$null = $p.WaitForExit(12000)
+$mp = Main-Process
+$w = if ($mp) { Wait-Window $mp 'TimeMaster' 30 } else { $null }
+Dump 'after opening TimeMaster again'
+Check 'reopen-after-close' ($null -ne $w) $(if ($w) { "window after $($w.secs) s" } else { 'no TimeMaster window within 30 s' })
+Check 'responsive-after-reopen' ([W]::Answers($ID, 3000)) 'message window answers WM_NULL within 3 s'
 Stop-All
 
-# 4. LetxCode Apps itself, then its Open button (open_app, called through the window's own bridge).
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
+# 4. LetxCode Apps itself, then its Open TimeMaster button, pressed through Windows UI Automation (in a separate
+#    process, so a program that stops answering cannot stop the test).
 $p = Start-Process -FilePath $Exe -PassThru
 $m = Wait-Window $p 'LetxCode Apps' 30
 Check 'launcher-opens' ($null -ne $m) $(if ($m) { "window after $($m.secs) s" } else { 'no window within 30 s' })
-Remove-Item Env:\WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
-Start-Sleep 3
-$cdp = node (Join-Path $PSScriptRoot 'cdp-invoke.mjs') 9333 "window.__TAURI__.core.invoke('open_app', { id: 'timemaster', name: 'TimeMaster', url: 'https://example.com/' }).then(() => 'ok', e => 'error: ' + e)" 2>&1
-Write-Host "open_app called: $cdp"
-try { Write-Host ("debugging port pages: " + ((Invoke-RestMethod http://127.0.0.1:9333/json) | ForEach-Object { $_.type + ' ' + $_.url }) -join ' ; ') } catch { Write-Host "debugging port: $_" }
+$job = Start-Job -ArgumentList ([long]$m.hwnd) -ScriptBlock {
+  param($h)
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+  $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]$h)
+  $cond = New-Object Windows.Automation.AndCondition (
+    (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Open TimeMaster')),
+    (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), [Windows.Automation.ControlType]::Button))
+  for ($i = 0; $i -lt 60; $i++) {
+    $b = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
+    if ($b) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return 'pressed' }
+    Start-Sleep -Milliseconds 500
+  }
+  'button not found'
+}
+$null = Wait-Job $job -Timeout 45
+Write-Host ("Open TimeMaster: " + $(if ($job.State -eq 'Completed') { Receive-Job $job } else { "UI Automation still waiting ($($job.State))" }))
 $w = Wait-Window $p 'TimeMaster' 30
 Dump 'after the Open button'
 Check 'open-button-opens' ($null -ne $w) $(if ($w) { "window after $($w.secs) s" } else { 'no TimeMaster window within 30 s' })
