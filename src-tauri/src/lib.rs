@@ -172,10 +172,22 @@ fn open_window(app: &AppHandle, id: &str, name: &str, url: &str) -> Res<()> {
         let _ = w.unminimize();
         return w.set_focus().map_err(e);
     }
-    if !claim(&label) { return Ok(()); } // already on its way
+    claimed(&label, || build_window(app, &label, id, name, url))
+}
+
+/// Runs `make` only when no window with this label is already on its way, and gives the label back if `make` fails,
+/// so a failed opening never blocks the next try.
+fn claimed(label: &str, make: impl FnOnce() -> Res<()>) -> Res<()> {
+    if !claim(label) { return Ok(()); }
+    let r = make();
+    if r.is_err() { release(label); }
+    r
+}
+
+fn build_window(app: &AppHandle, label: &str, id: &str, name: &str, url: &str) -> Res<()> {
     let parsed: tauri::Url = url.parse().map_err(e)?;
     let opener = app.clone();
-    let mut b = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
+    let mut b = WebviewWindowBuilder::new(app, label, WebviewUrl::External(parsed))
         .title(name)
         .inner_size(1280.0, 820.0)
         .min_inner_size(360.0, 560.0)
@@ -188,7 +200,7 @@ fn open_window(app: &AppHandle, id: &str, name: &str, url: &str) -> Res<()> {
     if let Ok(p) = icon_path(app, id) {
         if p.exists() { if let Ok(img) = tauri::image::Image::from_path(&p) { b = b.icon(img).map_err(e)?; } }
     }
-    b.build().map(|_| ()).map_err(|x| { release(&label); e(x) })
+    b.build().map(|_| ()).map_err(e)
 }
 
 // ---------------- Commands the window calls ----------------
@@ -409,5 +421,6 @@ mod tests {
     /// that keeps the program running after the app is closed. Fails on 1.2.0.
     #[test] fn main_window_made_only_when_wanted() { let c: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap(); let w = &c["app"]["windows"][0]; assert_eq!(w["label"], "main"); assert_eq!(w["create"], false); }
     #[test] fn one_window_per_app() { assert!(claim("app-t1")); assert!(!claim("app-t1")); release("app-t1"); assert!(claim("app-t1")); release("app-t1"); }
+    #[test] fn failed_opening_can_be_tried_again() { assert!(claimed("app-t2", || Err("no".into())).is_err()); let mut ran = false; assert!(claimed("app-t2", || { ran = true; Ok(()) }).is_ok()); assert!(ran); let mut again = false; assert!(claimed("app-t2", || { again = true; Ok(()) }).is_ok()); assert!(!again); release("app-t2"); }
     #[test] fn built_in_catalog_parses() { let c: Catalog = serde_json::from_str(BUILT_IN).unwrap(); assert!(c.apps.len() >= 2); assert!(c.apps.iter().all(|a| a.open.starts_with("https://"))); }
 }
