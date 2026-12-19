@@ -26,4 +26,5 @@ The first time 1.2.0 starts on a computer that had Freeman Apps or LextCode Apps
 
 1. Write the `CHANGELOG.md` entry.
 2. Set the same version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`; `cargo test` in `src-tauri`.
-3. Merge to `main`. The **Build and release** workflow tests it, builds the installer on Windows, and publishes release `vx.y.z` with `LetxCodeApps-setup-x64.exe` (plus copies under the old names `LextCodeApps-setup-x64.exe` and `FreemanApps-setup-x64.exe`, so old links keep working), `latest.json` and `SHA256SUMS.txt`. Copies already installed offer the update the next time they start.
+3. Open a pull request: the **Launch test** builds it on Windows and opens, reopens and closes an app (`scripts/launch-test.ps1`).
+4. Merge to `main`. The **Build and release** workflow tests it, builds the installer on Windows, and publishes release `vx.y.z` with `LetxCodeApps-setup-x64.exe` (plus copies under the old names `LextCodeApps-setup-x64.exe` and `FreemanApps-setup-x64.exe`, so old links keep working), `latest.json` and `SHA256SUMS.txt`. Copies already installed offer the update the next time they start.

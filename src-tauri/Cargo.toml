@@ -1,6 +1,6 @@
 [package]
 name = "freeman-apps"
-version = "1.2.0"
+version = "1.3.0"
 description = "LetxCode Apps: install, open, update and remove the apps built by LetxCode"
 authors = ["Felix Freeman Asante"]
 edition = "2021"
