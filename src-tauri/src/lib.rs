@@ -160,15 +160,34 @@ fn move_from_old_names(app: &AppHandle) {
 /// The old names, never the current one: a folder or uninstaller with the current name is this program's own.
 fn old_names() -> impl Iterator<Item = &'static str> { OLD_NAMES.into_iter().filter(|n| *n != FOLDER) }
 
+/// Windows asked for and not yet closed. A window is only listed by `get_webview_window` once WebView2 has made it,
+/// which takes a moment: a second Start menu click in that moment must not make a second window for the same app.
+static OPEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+fn claim(label: &str) -> bool { OPEN.lock().map(|mut s| s.insert(label.to_string())).unwrap_or(true) }
+fn release(label: &str) { if let Ok(mut s) = OPEN.lock() { s.remove(label); } }
+
 fn open_window(app: &AppHandle, id: &str, name: &str, url: &str) -> Res<()> {
     let label = format!("app-{}", safe(id));
     if let Some(w) = app.get_webview_window(&label) {
         let _ = w.unminimize();
         return w.set_focus().map_err(e);
     }
+    claimed(&label, || build_window(app, &label, id, name, url))
+}
+
+/// Runs `make` only when no window with this label is already on its way, and gives the label back if `make` fails,
+/// so a failed opening never blocks the next try.
+fn claimed(label: &str, make: impl FnOnce() -> Res<()>) -> Res<()> {
+    if !claim(label) { return Ok(()); }
+    let r = make();
+    if r.is_err() { release(label); }
+    r
+}
+
+fn build_window(app: &AppHandle, label: &str, id: &str, name: &str, url: &str) -> Res<()> {
     let parsed: tauri::Url = url.parse().map_err(e)?;
     let opener = app.clone();
-    let mut b = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
+    let mut b = WebviewWindowBuilder::new(app, label, WebviewUrl::External(parsed))
         .title(name)
         .inner_size(1280.0, 820.0)
         .min_inner_size(360.0, 560.0)
@@ -282,8 +301,10 @@ fn uninstall_all(app: AppHandle) -> Res<usize> {
     Ok(ids.len())
 }
 
+/// Async on purpose: on Windows, building a window inside a synchronous command deadlocks WebView2, and the whole
+/// program stops answering (1.2.0 and earlier: the Open button froze LetxCode Apps).
 #[tauri::command]
-fn open_app(app: AppHandle, id: String, name: String, url: String) -> Res<()> {
+async fn open_app(app: AppHandle, id: String, name: String, url: String) -> Res<()> {
     if !url.starts_with("https://") { return Err("Only secure (https) addresses open here.".into()); }
     open_window(&app, &id, &name, &url)
 }
@@ -344,17 +365,31 @@ fn handle_args(app: &AppHandle, args: &[String]) -> bool {
     false
 }
 
+/// LetxCode Apps' own window is made only when it is wanted ("create": false in tauri.conf.json). Opening an app from
+/// the Start menu then makes that app's window alone, so closing it ends the program. Before 1.3.0 a hidden main
+/// window kept the program running after every app was closed, and the next Start menu click froze it.
 fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") { let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); }
+    let w = match app.get_webview_window("main") {
+        Some(w) => w,
+        None => {
+            let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main") else { return };
+            match WebviewWindowBuilder::from_config(app, cfg).and_then(|b| b.build()) { Ok(w) => w, Err(_) => return }
+        }
+    };
+    let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus();
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if !handle_args(app, &argv) { show_main(app); }
+            // This runs inside a Windows message handler, where building a window deadlocks WebView2: hand it to
+            // another thread, as an async command would. Before 1.3.0 the second Start menu click froze the program.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { if !handle_args(&app, &argv) { show_main(&app); } });
         }))
         .plugin(tauri_plugin_opener::init())
+        .on_window_event(|w, ev| { if let tauri::WindowEvent::Destroyed = ev { release(w.label()); } })
         .setup(|app| {
             let handle = app.handle().clone();
             retry_pending(&handle);
@@ -382,5 +417,10 @@ mod tests {
     #[test] fn mirrors() { assert_eq!(mirror_of("https://ffasante.netlify.app/assets/img/a.ico").as_deref(), Some("https://ffasante.pages.dev/assets/img/a.ico")); assert!(mirror_of("https://x.org/a").is_none()); }
     #[test] fn link_names() { assert_eq!(link_name("A:B/C"), "ABC.lnk"); }
     #[test] fn args() { let a: Vec<String> = ["x", "--app", "voxpulse"].iter().map(|s| s.to_string()).collect(); assert_eq!(app_arg(&a).as_deref(), Some("voxpulse")); }
+    /// LetxCode Apps' own window must not be made at start, or opening an app from the Start menu leaves a hidden window
+    /// that keeps the program running after the app is closed. Fails on 1.2.0.
+    #[test] fn main_window_made_only_when_wanted() { let c: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap(); let w = &c["app"]["windows"][0]; assert_eq!(w["label"], "main"); assert_eq!(w["create"], false); }
+    #[test] fn one_window_per_app() { assert!(claim("app-t1")); assert!(!claim("app-t1")); release("app-t1"); assert!(claim("app-t1")); release("app-t1"); }
+    #[test] fn failed_opening_can_be_tried_again() { assert!(claimed("app-t2", || Err("no".into())).is_err()); let mut ran = false; assert!(claimed("app-t2", || { ran = true; Ok(()) }).is_ok()); assert!(ran); let mut again = false; assert!(claimed("app-t2", || { again = true; Ok(()) }).is_ok()); assert!(!again); release("app-t2"); }
     #[test] fn built_in_catalog_parses() { let c: Catalog = serde_json::from_str(BUILT_IN).unwrap(); assert!(c.apps.len() >= 2); assert!(c.apps.iter().all(|a| a.open.starts_with("https://"))); }
 }

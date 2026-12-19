@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.0] - 2026-12-19
+- Apps open every time. In 1.2.0 the Open button could leave LetxCode Apps busy ("Working…") and sometimes no window came at all; now the app's window opens at once.
+- Closing an app now closes it properly. Before, an app opened from the Start menu or the desktop icon left LetxCode Apps running out of sight, holding about 280 MB of memory until you signed out or restarted, and each opening carried a hidden second copy of the browser engine (about 530 MB instead of 280 MB).
+- Clicking an app's icon twice while it opens gives one window, not two.
+- A new check builds LetxCode Apps on Windows before every release and opens, reopens and closes an app to prove all of this.
+
 ## [1.2.0] - 2026-12-12
 - The name is spelled LetxCode, as it should be: LetxCode Apps. After the update, your apps, sign-ins and desktop icons stay as they were; the Start menu entries move to a LetxCode Apps folder, and the LextCode Apps program removes itself. Computers still on Freeman Apps move straight to LetxCode Apps. The website button opens letxcode.netlify.app.
 
