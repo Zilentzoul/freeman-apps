@@ -115,7 +115,14 @@ $job = Start-Job -ArgumentList ([long]$m.hwnd) -ScriptBlock {
   $cond = New-Object Windows.Automation.AndCondition($byName, $byType)
   for ($i = 0; $i -lt 60; $i++) {
     $b = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
-    if ($b) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return 'pressed' }
+    if ($b) {
+      $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+      Start-Sleep 8
+      # What the window says afterwards (its toast reads "TimeMaster is open in its own window." or the error).
+      $said = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+        ForEach-Object { $_.Current.Name } | Where-Object { $_ -match 'open|error|could not|not' } | Select-Object -Unique -First 6
+      return ('pressed; the window says: ' + ($said -join ' | '))
+    }
     Start-Sleep -Milliseconds 500
   }
   'button not found'
