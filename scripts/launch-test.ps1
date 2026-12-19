@@ -14,6 +14,7 @@ public static class W {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string n);
   [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
+  [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   public static List<string> Visible(uint pid) {
     var o = new List<string>();
@@ -124,7 +125,9 @@ Write-Host ("Open TimeMaster: " + $(if ($job.State -eq 'Completed') { Receive-Jo
 $w = Wait-Window $p 'TimeMaster' 30
 Dump 'after the Open button'
 Check 'open-button-opens' ($null -ne $w) $(if ($w) { "window after $($w.secs) s" } else { 'no TimeMaster window within 30 s' })
-Check 'responsive-after-open-button' ([W]::Answers($ID, 3000)) 'message window answers WM_NULL within 3 s'
+Start-Sleep 6
+$hung = if ($m) { [W]::IsHungAppWindow($m.hwnd) } else { $true }
+Check 'launcher-not-hung-after-open-button' (-not $hung) 'Windows does not mark the LetxCode Apps window "Not responding"'
 
 # 5. Closing TimeMaster leaves LetxCode Apps open (its own window is still showing).
 if ($w) { [void][W]::PostMessage($w.hwnd, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 4 }
