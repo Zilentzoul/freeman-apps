@@ -109,9 +109,9 @@ $job = Start-Job -ArgumentList ([long]$m.hwnd) -ScriptBlock {
   param($h)
   Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
   $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]$h)
-  $cond = New-Object Windows.Automation.AndCondition (
-    (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Open TimeMaster')),
-    (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), [Windows.Automation.ControlType]::Button))
+  $byName = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Open TimeMaster')
+  $byType = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+  $cond = New-Object Windows.Automation.AndCondition($byName, $byType)
   for ($i = 0; $i -lt 60; $i++) {
     $b = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
     if ($b) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return 'pressed' }
