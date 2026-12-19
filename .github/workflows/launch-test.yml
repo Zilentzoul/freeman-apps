@@ -1,0 +1,35 @@
+name: Launch test
+
+# Builds LetxCode Apps on Windows and checks that installed apps open, that the program stays responsive when an app
+# is opened a second time or from its Open button, and that nothing is left running after the app is closed.
+on:
+  push:
+    branches: ['diag/**', 'fix/**', 'release/**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  launch:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - name: Build (no installer)
+        run: |
+          npm ci
+          npx tauri build --no-bundle
+      - name: Launch test
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem src-tauri/target/release -Filter *.exe | Where-Object { $_.Name -in 'LetxCode Apps.exe', 'freeman-apps.exe' } | Select-Object -First 1
+          Write-Host "Testing $($exe.FullName)"
+          powershell -ExecutionPolicy Bypass -File scripts/launch-test.ps1 -Exe $exe.FullName
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: launch-test, path: launch-test.json, if-no-files-found: ignore }

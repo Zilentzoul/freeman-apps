@@ -1,0 +1,104 @@
+# LetxCode Apps: does an installed app open, and does the program stay responsive and go away when closed?
+# Runs on Windows against a built "LetxCode Apps.exe". Exit code 0 = every check passed.
+#   powershell -ExecutionPolicy Bypass -File scripts/launch-test.ps1 -Exe "src-tauri\target\release\LetxCode Apps.exe"
+param([Parameter(Mandatory = $true)][string]$Exe)
+$ErrorActionPreference = 'Stop'
+
+Add-Type @"
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class W {
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string n);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static List<string> Visible(uint pid) {
+    var o = new List<string>();
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
+      if (p == pid && IsWindowVisible(h)) { var s = new StringBuilder(256); GetWindowText(h, s, 256); if (s.Length > 0) o.Add(h.ToInt64() + "|" + s); }
+      return true; }, IntPtr.Zero);
+    return o;
+  }
+  // True when the instance's message window answers within ms (a hung main thread does not).
+  public static bool Answers(string id, uint ms) {
+    var h = FindWindow(id + "-sic", id + "-siw"); if (h == IntPtr.Zero) return false;
+    IntPtr r; return SendMessageTimeout(h, 0 /*WM_NULL*/, IntPtr.Zero, IntPtr.Zero, 2 /*SMTO_ABORTIFHUNG*/, ms, out r) != IntPtr.Zero;
+  }
+}
+"@
+
+$ID = 'app.freeman.apps'
+$name = [IO.Path]::GetFileNameWithoutExtension($Exe)
+$data = Join-Path $env:LOCALAPPDATA $ID
+$results = [ordered]@{}
+$failed = 0
+function Check($label, [bool]$ok, $detail) {
+  $script:results[$label] = @{ ok = $ok; detail = "$detail" }
+  if (-not $ok) { $script:failed++ }
+  Write-Host ("{0}  {1}  {2}" -f ($(if ($ok) { 'PASS' } else { 'FAIL' })), $label, $detail)
+}
+function Stop-All { Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
+function Wait-Window($p, $title, $secs) {
+  $t = [Diagnostics.Stopwatch]::StartNew()
+  while ($t.Elapsed.TotalSeconds -lt $secs) {
+    $w = [W]::Visible([uint32]$p.Id) | Where-Object { $_.Split('|', 2)[1] -eq $title }
+    if ($w) { return @{ hwnd = [IntPtr][long]($w | Select-Object -First 1).Split('|')[0]; secs = [math]::Round($t.Elapsed.TotalSeconds, 1) } }
+    Start-Sleep -Milliseconds 250
+  }
+  return $null
+}
+function Main-Process { Get-Process -Name $name -ErrorAction SilentlyContinue | Sort-Object StartTime | Select-Object -First 1 }
+
+# A computer with TimeMaster installed (example.com stands in for the real site, so the network does not matter).
+Stop-All
+if (Test-Path $data) { Remove-Item $data -Recurse -Force }
+New-Item -ItemType Directory -Force $data | Out-Null
+@{ installed = @{ timemaster = @{ name = 'TimeMaster'; open = 'https://example.com/'; mirror = ''; desktop = $false; installed = 1 } }; pending_delete = @(); renamed_to_lextcode = $true; renamed_to_letxcode = $true } |
+  ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 (Join-Path $data 'state.json')
+
+# 1. The Start menu entry, with nothing running: TimeMaster opens.
+$p = Start-Process -FilePath $Exe -ArgumentList '--app', 'timemaster' -PassThru
+$w = Wait-Window $p 'TimeMaster' 30
+Check 'start-menu-opens' ($null -ne $w) $(if ($w) { "window after $($w.secs) s" } else { 'no TimeMaster window within 30 s' })
+
+# 2. The Start menu entry again while it runs: the running copy answers at once and stays responsive.
+$t = [Diagnostics.Stopwatch]::StartNew()
+$p2 = Start-Process -FilePath $Exe -ArgumentList '--app', 'timemaster' -PassThru
+$null = $p2.WaitForExit(15000)
+$fwd = [math]::Round($t.Elapsed.TotalSeconds, 1)
+Check 'second-launch-hands-over' ($p2.HasExited -and $fwd -lt 5) "second copy exited after $fwd s"
+Start-Sleep 3
+Check 'responsive-after-second-launch' ([W]::Answers($ID, 3000)) 'message window answers WM_NULL within 3 s'
+
+# 3. Closing TimeMaster (opened from the Start menu) ends the program: nothing left running in the background.
+if ($w) { [void][W]::PostMessage($w.hwnd, 0x10 <#WM_CLOSE#>, [IntPtr]::Zero, [IntPtr]::Zero) }
+$gone = $false
+for ($i = 0; $i -lt 40; $i++) { if (-not (Get-Process -Name $name -ErrorAction SilentlyContinue)) { $gone = $true; break }; Start-Sleep -Milliseconds 250 }
+$left = @(Get-Process -Name $name -ErrorAction SilentlyContinue).Count
+Check 'closing-app-ends-program' $gone "$left copies still running 10 s after the window closed"
+Stop-All
+
+# 4. LetxCode Apps itself, then its Open button (open_app, called through the window's own bridge).
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
+$p = Start-Process -FilePath $Exe -PassThru
+$m = Wait-Window $p 'LetxCode Apps' 30
+Check 'launcher-opens' ($null -ne $m) $(if ($m) { "window after $($m.secs) s" } else { 'no window within 30 s' })
+Remove-Item Env:\WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+Start-Sleep 3
+$cdp = node (Join-Path $PSScriptRoot 'cdp-invoke.mjs') 9333 "window.__TAURI__.core.invoke('open_app', { id: 'timemaster', name: 'TimeMaster', url: 'https://example.com/' }).then(() => 'ok', e => 'error: ' + e)" 2>&1
+Write-Host "open_app called: $cdp"
+$w = Wait-Window $p 'TimeMaster' 30
+Check 'open-button-opens' ($null -ne $w) $(if ($w) { "window after $($w.secs) s" } else { 'no TimeMaster window within 30 s' })
+Check 'responsive-after-open-button' ([W]::Answers($ID, 3000)) 'message window answers WM_NULL within 3 s'
+
+# 5. Closing TimeMaster leaves LetxCode Apps open (its own window is still showing).
+if ($w) { [void][W]::PostMessage($w.hwnd, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 4 }
+Check 'launcher-stays-after-app-closes' ($null -ne (Wait-Window $p 'LetxCode Apps' 5)) 'LetxCode Apps window still showing'
+Stop-All
+
+$results | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 launch-test.json
+Write-Host "$failed check(s) failed"
+exit $failed
