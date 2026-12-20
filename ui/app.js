@@ -8,7 +8,8 @@ const info = {};   // id -> { version, built, notes } from the app's own version
 
 const keep = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 let view = keep.get('lx-view', 'grid'), sort = keep.get('lx-sort', 'name'), query = '';
-const seen = keep.get('lx-seen', {});   // id -> the version of the app the person last saw here
+const seen = (s => s && typeof s === 'object' && !Array.isArray(s) ? s : {})(keep.get('lx-seen', {}));   // id -> the version of the app the person last saw here
+const cardOf = id => document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
 
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
@@ -76,7 +77,7 @@ function showNotes(a) {
   $('#n-kick').textContent = "WHAT'S NEW";
   $('#n-title').textContent = from && newer(i.version, from) ? `${a.name} ${from} → ${i.version}` : `${a.name} ${i.version}`;
   const go = $('#n-go'); go.textContent = `Open ${a.name}`; go.classList.remove('hide');
-  go.onclick = () => { $('#news').close(); const card = document.querySelector(`.card[data-id="${a.id}"]`); if (card) openApp(a, card); };
+  go.onclick = () => { $('#news').close(); const card = cardOf(a.id); if (card) openApp(a, card); };
   $('#news').showModal(); markSeen(a);
 }
 
@@ -132,7 +133,7 @@ function card(a) {
 }
 
 /* The parts of a card that come from the app's live version.json: version strip, the new-version chip, the date. */
-function paintInfo(a, c = document.querySelector(`.card[data-id="${a.id}"]`)) {
+function paintInfo(a, c = cardOf(a.id)) {
   if (!c) return;
   const i = info[a.id], v = c.querySelector('.v'), chip = c.querySelector('.chip'), desc = c.querySelector('.desc'), isIn = !!installed[a.id];
   const nw = isNew(a);

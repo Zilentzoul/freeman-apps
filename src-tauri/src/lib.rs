@@ -252,10 +252,24 @@ struct StateAnswer { installed: BTreeMap<String, Installed>, version: &'static s
 #[tauri::command]
 fn state(app: AppHandle) -> StateAnswer { StateAnswer { installed: load_state(&app).installed, version: env!("CARGO_PKG_VERSION") } }
 
+/// 1.4.0: an app's version.json, read with care: https only, redirects only to https (at most 3), and at most 64 KB.
+async fn small_json(url: &str) -> Option<serde_json::Value> {
+    if !url.starts_with("https://") { return None; }
+    let c = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .user_agent(concat!("LetxCodeApps/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::custom(|a| if a.url().scheme() == "https" && a.previous().len() < 3 { a.follow() } else { a.stop() }))
+        .build().ok()?;
+    let mut r = c.get(format!("{url}?v={}", now())).send().await.ok()?;
+    if !r.status().is_success() || r.url().scheme() != "https" { return None; }
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = r.chunk().await.ok()? { buf.extend_from_slice(&chunk); if buf.len() > 64 * 1024 { return None; } }
+    serde_json::from_slice(&buf).ok()
+}
+
 #[tauri::command]
 async fn app_version(url: String) -> Option<String> {
-    if !url.starts_with("https://") { return None; }
-    let v: serde_json::Value = client().ok()?.get(format!("{url}?v={}", now())).send().await.ok()?.json().await.ok()?;
+    let v = small_json(&url).await?;
     v.get("version").and_then(|x| x.as_str()).map(String::from)
 }
 
@@ -266,7 +280,10 @@ struct Note { version: String, items: Vec<String> }
 #[derive(Serialize, Debug, PartialEq)]
 struct AppInfo { version: String, built: String, notes: Vec<Note> }
 
-fn plain(s: &str, max: usize) -> String { s.chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string() }
+// No control characters and no bidirectional formatting marks (they can make text read in a different order).
+fn plain(s: &str, max: usize) -> String {
+    s.chars().filter(|c| !c.is_control() && !matches!(*c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')).take(max).collect::<String>().trim().to_string()
+}
 
 fn info_of(v: &serde_json::Value) -> Option<AppInfo> {
     let version = plain(v.get("version")?.as_str()?, 20);
@@ -281,11 +298,7 @@ fn info_of(v: &serde_json::Value) -> Option<AppInfo> {
 }
 
 #[tauri::command]
-async fn app_info(url: String) -> Option<AppInfo> {
-    if !url.starts_with("https://") { return None; }
-    let v: serde_json::Value = client().ok()?.get(format!("{url}?v={}", now())).send().await.ok()?.json().await.ok()?;
-    info_of(&v)
-}
+async fn app_info(url: String) -> Option<AppInfo> { info_of(&small_json(&url).await?) }
 
 #[tauri::command]
 async fn install(app: AppHandle, item: App, desktop: bool) -> Res<()> {
@@ -460,7 +473,7 @@ mod tests {
     #[test] fn app_info_is_plain_and_small() {
         let long = "x".repeat(900);
         let v = serde_json::json!({ "version": "2.10.0", "built": "2026-12-20", "notes": [
-            { "version": "2.10.0", "items": ["A bell\u{0007} for notifications", long, "3", "4", "5", "6", "7"] },
+            { "version": "2.10.0", "items": ["A bell\u{0007} for\u{202E} notifications", long, "3", "4", "5", "6", "7"] },
             { "version": "2.9.0", "items": ["Clock"] }, { "version": "2.8.0", "items": [] }, { "version": "2.7.0", "items": ["too old"] } ] });
         let i = info_of(&v).unwrap();
         assert_eq!(i.version, "2.10.0"); assert_eq!(i.built, "2026-12-20");
