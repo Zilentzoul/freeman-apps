@@ -22,7 +22,8 @@ fn release_url(u: &str) -> Option<tauri::Url> {
     let url: tauri::Url = u.parse().ok()?;
     if url.scheme() != "https" || url.host_str() != Some("github.com") || url.port().is_some() || !url.username().is_empty() || url.password().is_some() { return None; }
     let seg: Vec<&str> = url.path_segments()?.collect();
-    let ok = seg.len() == 6 && seg[2] == "releases" && seg[3] == "download" && !seg[4].is_empty() && !seg[5].is_empty()
+    let plain = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));   // no %2f, no %2e
+    let ok = seg.len() == 6 && seg[2] == "releases" && seg[3] == "download" && plain(seg[4]) && plain(seg[5]) && seg[4] != ".." && seg[5] != ".."
         && RELEASE_REPOS.iter().any(|(o, r)| seg[0] == *o && seg[1] == *r);
     ok.then_some(url)
 }
@@ -437,7 +438,8 @@ mod tests {
                     "https://evil.example/Zilentzoul/freeman-apps/releases/download/v1/x.exe",
                     "http://github.com/Zilentzoul/freeman-apps/releases/download/v1/x.exe",
                     "https://github.com:444/Zilentzoul/freeman-apps/releases/download/v1/x.exe",
-                    "https://x@github.com/Zilentzoul/freeman-apps/releases/download/v1/x.exe"] {
+                    "https://x@github.com/Zilentzoul/freeman-apps/releases/download/v1/x.exe",
+                    "https://github.com/Zilentzoul/freeman-apps/releases/download/v1/..%2f..%2f..%2fevil%2frepo"] {
             assert!(release_url(bad).is_none(), "{bad}");
         }
     }
