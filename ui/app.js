@@ -95,14 +95,18 @@ async function checkUpdate() {
     go.title = `Download LetxCode Apps ${rel.version} and restart it. Your apps stay installed.`;
     $('#update').classList.remove('hide');
     $('#update-new').classList.toggle('hide', !rel.notes);
+    let busy = false; // one download at a time, from either button
     const install = async () => {
+      if (busy) return; busy = true;
       $('#news').open && $('#news').close();
-      go.disabled = true; go.textContent = 'Downloading…'; say.classList.add('hide');
+      go.disabled = true; $('#n-go').disabled = true; $('#update-new').disabled = true;
+      go.textContent = 'Downloading…'; say.classList.add('hide');
       try { await invoke('apply_update', { release: rel }); }
-      catch (err) { go.disabled = false; go.textContent = 'Try the update again'; say.className = 'note bad'; say.textContent = `The update did not download: ${err}`; }
+      catch (err) { go.textContent = 'Try the update again'; say.className = 'note bad'; say.textContent = `The update did not download: ${err}`; }
+      finally { busy = false; go.disabled = false; $('#n-go').disabled = false; $('#update-new').disabled = false; }
     };
     go.onclick = install;
-    $('#update-new').onclick = () => { $('#n-title').textContent = `What's new in ${rel.version}`; $('#n-text').textContent = rel.notes || ''; $('#n-go').textContent = `Update to ${rel.version}`; $('#news').showModal(); };
+    $('#update-new').onclick = () => { if (busy) return; $('#n-title').textContent = `What's new in ${rel.version}`; $('#n-text').textContent = rel.notes || ''; $('#n-go').textContent = `Update to ${rel.version}`; $('#news').showModal(); };
     $('#n-go').onclick = install; $('#n-close').onclick = () => $('#news').close();
   } catch { /* no connection: try again next start */ }
 }

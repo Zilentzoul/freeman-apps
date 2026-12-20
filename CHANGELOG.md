@@ -2,6 +2,8 @@
 
 ## [1.3.1] - 2026-12-20
 - A quieter update. When a new LetxCode Apps is out, one small **Update to 1.3.1** button sits beside **Check for new apps**, instead of a yellow band across the window that repeated the whole list of changes. **What's new** beside it shows the changes when you want them, with the same button to update. While it downloads the button says **Downloading…**; only a problem gets its own line.
+- Pressing **Update** a second time, from **What's new**, while the first download runs no longer starts a second download.
+- Safer updates: LetxCode Apps now checks the parsed download address, so only a file from its own GitHub releases can install, and it keeps the version number out of the file name unless it is a plain version.
 - The apps themselves never need updating here: each one opens its live website, so TimeMaster and VoxPulse are always the newest version.
 
 ## [1.3.0] - 2026-12-19

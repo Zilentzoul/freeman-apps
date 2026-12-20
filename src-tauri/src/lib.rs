@@ -13,7 +13,26 @@ use tauri_plugin_opener::OpenerExt;
 
 const CATALOG_URLS: [&str; 2] = ["https://ffasante.netlify.app/apps.json", "https://ffasante.pages.dev/apps.json"];
 /// Where installers may come from: this repository, and the LetxCode organisation's copy if it moves there.
-const RELEASE_PREFIXES: [&str; 2] = ["https://github.com/Zilentzoul/freeman-apps/releases/", "https://github.com/LetxCodeHQ/letxcode-apps/releases/"];
+/// The repositories an update may come from (owner, name), checked on the parsed address, after `..` and `%2e%2e`
+/// are resolved: a plain prefix test let `…/releases/../../../someone-else/…` through (1.3.1).
+const RELEASE_REPOS: [(&str, &str); 2] = [("Zilentzoul", "freeman-apps"), ("LetxCodeHQ", "letxcode-apps")];
+
+/// The parsed download address of a release, or None when it is not a file of one of LetxCode Apps' own releases.
+fn release_url(u: &str) -> Option<tauri::Url> {
+    let url: tauri::Url = u.parse().ok()?;
+    if url.scheme() != "https" || url.host_str() != Some("github.com") || url.port().is_some() || !url.username().is_empty() || url.password().is_some() { return None; }
+    let seg: Vec<&str> = url.path_segments()?.collect();
+    let ok = seg.len() == 6 && seg[2] == "releases" && seg[3] == "download" && !seg[4].is_empty() && !seg[5].is_empty()
+        && RELEASE_REPOS.iter().any(|(o, r)| seg[0] == *o && seg[1] == *r);
+    ok.then_some(url)
+}
+
+/// A release's version as it may appear in a file name: digits and dots only (with an optional leading v).
+fn plain_version(v: &str) -> Option<&str> {
+    let t = v.trim_start_matches('v');
+    let ok = !t.is_empty() && t.len() <= 20 && t.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+    ok.then_some(t)
+}
 const LATEST_URL: &str = "https://github.com/Zilentzoul/freeman-apps/releases/latest/download/latest.json";
 const BUILT_IN: &str = include_str!("../../ui/apps.json");
 const FOLDER: &str = "LetxCode Apps";
@@ -330,15 +349,18 @@ async fn check_update() -> Res<Option<Release>> {
 
 #[tauri::command]
 async fn apply_update(app: AppHandle, release: Release) -> Res<()> {
-    if !RELEASE_PREFIXES.iter().any(|p| release.url.starts_with(p)) {
+    let Some(url) = release_url(&release.url) else {
         return Err("The update does not come from LetxCode Apps' own releases, so it was not installed.".into());
-    }
-    let bytes = client()?.get(&release.url).timeout(Duration::from_secs(600)).send().await.map_err(e)?.error_for_status().map_err(e)?.bytes().await.map_err(e)?;
+    };
+    let Some(version) = plain_version(&release.version) else {
+        return Err("The update's version number is not a plain version, so it was not installed.".into());
+    };
+    let bytes = client()?.get(url).timeout(Duration::from_secs(600)).send().await.map_err(e)?.error_for_status().map_err(e)?.bytes().await.map_err(e)?;
     let got = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
     if !got.eq_ignore_ascii_case(release.sha256.trim()) {
         return Err("The download did not match its published fingerprint, so it was not installed. Try again later.".into());
     }
-    let path = std::env::temp_dir().join(format!("LetxCodeApps-setup-{}.exe", release.version));
+    let path = std::env::temp_dir().join(format!("LetxCodeApps-setup-{version}.exe"));
     fs::write(&path, &bytes).map_err(e)?;
     std::process::Command::new(&path).spawn().map_err(e)?;
     app.exit(0);
@@ -406,7 +428,20 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test] fn update_sources() { assert!(RELEASE_PREFIXES.iter().any(|p| "https://github.com/Zilentzoul/freeman-apps/releases/download/v1.2.0/LetxCodeApps-setup-x64.exe".starts_with(p))); assert!(!RELEASE_PREFIXES.iter().any(|p| "https://evil.example/x.exe".starts_with(p))); }
+    #[test] fn update_only_from_own_releases() {
+        assert!(release_url("https://github.com/Zilentzoul/freeman-apps/releases/download/v1.3.1/LetxCodeApps-setup-x64.exe").is_some());
+        assert!(release_url("https://github.com/LetxCodeHQ/letxcode-apps/releases/download/v1.3.1/LetxCodeApps-setup-x64.exe").is_some());
+        // 1.3.0's prefix test let these through: dot segments resolve to another repository.
+        for bad in ["https://github.com/Zilentzoul/freeman-apps/releases/../../../evil/repo/releases/download/v1/x.exe",
+                    "https://github.com/Zilentzoul/freeman-apps/releases/%2e%2e/%2e%2e/%2e%2e/evil/repo/releases/download/v1/x.exe",
+                    "https://evil.example/Zilentzoul/freeman-apps/releases/download/v1/x.exe",
+                    "http://github.com/Zilentzoul/freeman-apps/releases/download/v1/x.exe",
+                    "https://github.com:444/Zilentzoul/freeman-apps/releases/download/v1/x.exe",
+                    "https://x@github.com/Zilentzoul/freeman-apps/releases/download/v1/x.exe"] {
+            assert!(release_url(bad).is_none(), "{bad}");
+        }
+    }
+    #[test] fn update_version_is_plain() { assert_eq!(plain_version("v1.3.1"), Some("1.3.1")); assert_eq!(plain_version("1.4.0"), Some("1.4.0")); for bad in ["..\\..\\x", "1.3.1/../x", "", "v", "1..2", "1.3.1 "] { assert!(plain_version(bad).is_none(), "{bad}"); } }
     #[test] fn renamed_flag_defaults_off() { let s: State = serde_json::from_str(r#"{"installed":{}}"#).unwrap(); assert!(!s.renamed_to_lextcode && !s.renamed_to_letxcode); }
     /// A computer moved by 1.1.0 (renamed_to_lextcode set) must still be moved again by 1.2.0. Fails on 1.1.0, which had one flag.
     #[test] fn moved_by_1_1_0_moves_again() { let s: State = serde_json::from_str(r#"{"installed":{},"renamed_to_lextcode":true}"#).unwrap(); assert!(!s.renamed_to_letxcode); }
