@@ -8,29 +8,51 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><img src="icon.png" alt="" width="40" height="40"><div><h1>LetxCode Apps</h1><p>Install, open and remove the apps built by LetxCode.</p></div></div>
-  <div class="top-acts">
-    <button class="btn ghost" id="refresh" type="button">Check for new apps</button>
-    <span class="upd hide" id="update"><button class="btn gold sm" id="update-go" type="button"></button><button class="link sm" id="update-new" type="button">What's new</button></span>
-  </div>
+  <div class="brand"><img src="icon.png" alt="" width="26" height="26"><span class="word">LETXCODE</span><span class="sub">APPS FOR SCHOOLS</span></div>
 </header>
+
+<div class="ustrip hide" id="update" role="status">
+  <span class="tag">UPDATE</span>
+  <span class="utext" id="update-text"></span>
+  <span class="grow"></span>
+  <button class="mono-link" id="update-new" type="button">WHAT'S NEW</button>
+  <button class="btn white sm" id="update-go" type="button"></button>
+  <button class="icon-btn" id="update-hide" type="button" aria-label="Hide the update until next time" title="Hide until next time"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+</div>
 <p class="note hide" id="update-say" role="status"></p>
+
+<div class="bar">
+  <span class="count" id="count">APPS</span>
+  <button class="icon-btn" id="refresh" type="button" aria-label="Check for new apps" title="Check for new apps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg></button>
+  <span class="grow"></span>
+  <label class="sort"><span>SORT</span>
+    <select id="sort" aria-label="Sort the apps"><option value="name">Name (A–Z)</option><option value="name-desc">Name (Z–A)</option><option value="new">New version first</option></select>
+  </label>
+  <input type="search" id="search" placeholder="Search apps" aria-label="Search apps" autocomplete="off">
+  <div class="views" role="group" aria-label="Show the apps as">
+    <button class="icon-btn" id="view-grid" type="button" aria-label="Cards" title="Cards" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg></button>
+    <button class="icon-btn" id="view-list" type="button" aria-label="List" title="List" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  </div>
+</div>
 <p class="note hide" id="source" role="status"></p>
 
-<main>
-  <ul class="apps" id="apps" aria-live="polite"><li class="loading">Loading the apps…</li></ul>
+<main id="main" aria-live="polite">
+  <p class="empty">Loading the apps…</p>
 </main>
 
 <footer class="foot">
-  <label class="tick"><input type="checkbox" id="desktop" checked> Also put a desktop icon for each app I install</label>
-  <div class="foot-row">
-    <span id="ver"></span>
-    <button class="link" id="site" type="button">LetxCode website</button><button class="link" id="talk" type="button">Ask LetxCode to build something</button>
-    <button class="link danger" id="remove-all" type="button">Uninstall all apps</button>
-  </div>
+  <span class="mono" id="checked">CHECKING…</span>
+  <span class="mono" id="ver"></span>
+  <span class="grow"></span>
+  <label class="tick"><input type="checkbox" id="desktop" checked> Desktop icon for each app I install</label>
+  <button class="mono-link" id="site" type="button">LETXCODE WEBSITE</button>
+  <button class="mono-link" id="talk" type="button">ASK LETXCODE TO BUILD SOMETHING</button>
+  <button class="mono-link danger" id="remove-all" type="button">UNINSTALL ALL APPS</button>
 </footer>
 
-<dialog id="news"><div class="dlg"><h2 id="n-title"></h2><p id="n-text"></p><div class="dlg-actions"><button class="btn ghost" id="n-close" type="button">Close</button><button class="btn gold" id="n-go" type="button"></button></div></div></dialog>
+<div class="menu hide" id="menu" role="menu"></div>
+
+<dialog id="news"><div class="dlg"><p class="kick" id="n-kick">WHAT'S NEW</p><h2 id="n-title"></h2><div id="n-text"></div><div class="dlg-actions"><button class="btn ghost" id="n-close" type="button">Close</button><button class="btn white" id="n-go" type="button"></button></div></div></dialog>
 
 <dialog id="confirm"><form method="dialog" class="dlg">
   <h2 id="c-title"></h2><p id="c-text"></p>

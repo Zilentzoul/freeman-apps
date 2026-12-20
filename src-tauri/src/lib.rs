@@ -259,6 +259,34 @@ async fn app_version(url: String) -> Option<String> {
     v.get("version").and_then(|x| x.as_str()).map(String::from)
 }
 
+/// 1.4.0: what an app's card shows: its live version, the day it was built and its latest notes, read from the app's
+/// own version.json. Only plain text, cut to size: at most 3 versions, 6 lines each, 300 characters a line.
+#[derive(Serialize, Debug, PartialEq)]
+struct Note { version: String, items: Vec<String> }
+#[derive(Serialize, Debug, PartialEq)]
+struct AppInfo { version: String, built: String, notes: Vec<Note> }
+
+fn plain(s: &str, max: usize) -> String { s.chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string() }
+
+fn info_of(v: &serde_json::Value) -> Option<AppInfo> {
+    let version = plain(v.get("version")?.as_str()?, 20);
+    if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit() || c == '.') { return None; }
+    let built = v.get("built").and_then(|x| x.as_str()).map(|x| plain(x, 10)).filter(|x| x.chars().all(|c| c.is_ascii_digit() || c == '-')).unwrap_or_default();
+    let notes = v.get("notes").and_then(|x| x.as_array()).map(|a| a.iter().take(3).filter_map(|n| {
+        let ver = plain(n.get("version")?.as_str()?, 20);
+        let items = n.get("items")?.as_array()?.iter().filter_map(|i| i.as_str()).map(|i| plain(i, 300)).filter(|i| !i.is_empty()).take(6).collect::<Vec<_>>();
+        Some(Note { version: ver, items })
+    }).collect()).unwrap_or_default();
+    Some(AppInfo { version, built, notes })
+}
+
+#[tauri::command]
+async fn app_info(url: String) -> Option<AppInfo> {
+    if !url.starts_with("https://") { return None; }
+    let v: serde_json::Value = client().ok()?.get(format!("{url}?v={}", now())).send().await.ok()?.json().await.ok()?;
+    info_of(&v)
+}
+
 #[tauri::command]
 async fn install(app: AppHandle, item: App, desktop: bool) -> Res<()> {
     if !item.open.starts_with("https://") { return Err("This app's address is not a secure (https) address.".into()); }
@@ -421,7 +449,7 @@ pub fn run() {
             if !handle_args(&handle, &args) { show_main(&handle); }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![catalog, state, app_version, install, uninstall, uninstall_all, open_app, open_in_browser, check_update, apply_update])
+        .invoke_handler(tauri::generate_handler![catalog, state, app_version, app_info, install, uninstall, uninstall_all, open_app, open_in_browser, check_update, apply_update])
         .run(tauri::generate_context!())
         .expect("LetxCode Apps could not start");
 }
@@ -429,6 +457,19 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn app_info_is_plain_and_small() {
+        let long = "x".repeat(900);
+        let v = serde_json::json!({ "version": "2.10.0", "built": "2026-12-20", "notes": [
+            { "version": "2.10.0", "items": ["A bell\u{0007} for notifications", long, "3", "4", "5", "6", "7"] },
+            { "version": "2.9.0", "items": ["Clock"] }, { "version": "2.8.0", "items": [] }, { "version": "2.7.0", "items": ["too old"] } ] });
+        let i = info_of(&v).unwrap();
+        assert_eq!(i.version, "2.10.0"); assert_eq!(i.built, "2026-12-20");
+        assert_eq!(i.notes.len(), 3); assert_eq!(i.notes[0].items.len(), 6);
+        assert_eq!(i.notes[0].items[0], "A bell for notifications"); assert_eq!(i.notes[0].items[1].chars().count(), 300);
+        assert!(info_of(&serde_json::json!({ "version": "<b>1</b>" })).is_none());
+        assert!(info_of(&serde_json::json!({ "built": "2026-12-20" })).is_none());
+        assert_eq!(info_of(&serde_json::json!({ "version": "1.0.0", "built": "<x>" })).unwrap().built, "");
+    }
     #[test] fn update_only_from_own_releases() {
         assert!(release_url("https://github.com/Zilentzoul/freeman-apps/releases/download/v1.3.1/LetxCodeApps-setup-x64.exe").is_some());
         assert!(release_url("https://github.com/LetxCodeHQ/letxcode-apps/releases/download/v1.3.1/LetxCodeApps-setup-x64.exe").is_some());
