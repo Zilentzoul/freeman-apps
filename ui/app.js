@@ -84,16 +84,30 @@ async function loadCatalog() {
   await reloadState();
 }
 
+/* An update to LetxCode Apps itself: one small button beside "Check for new apps" (1.3.1). The notes wait behind
+   "What's new"; while it downloads the button says so, and only a problem gets a line of its own. The apps inside
+   (TimeMaster, VoxPulse…) need no update here: each opens its live website, so it is always the newest version. */
 async function checkUpdate() {
   try {
     const rel = await invoke('check_update'); if (!rel) return;
-    $('#update-text').textContent = `LetxCode Apps ${rel.version} is ready.${rel.notes ? ' ' + rel.notes : ''}`;
+    const go = $('#update-go'), say = $('#update-say');
+    go.textContent = `Update to ${rel.version}`;
+    go.title = `Download LetxCode Apps ${rel.version} and restart it. Your apps stay installed.`;
     $('#update').classList.remove('hide');
-    $('#update-go').onclick = async () => {
-      $('#update-go').disabled = true; $('#update-text').textContent = `Downloading LetxCode Apps ${rel.version}…`;
+    $('#update-new').classList.toggle('hide', !rel.notes);
+    let updating = false; // one download at a time, from either button
+    const install = async () => {
+      if (updating) return; updating = true;
+      $('#news').open && $('#news').close();
+      go.disabled = true; $('#n-go').disabled = true; $('#update-new').disabled = true;
+      go.textContent = 'Downloading…'; say.classList.add('hide');
       try { await invoke('apply_update', { release: rel }); }
-      catch (err) { $('#update-text').textContent = String(err); $('#update-go').disabled = false; }
+      catch (err) { go.textContent = 'Try the update again'; say.className = 'note bad'; say.textContent = `The update did not download: ${err}`; }
+      finally { updating = false; go.disabled = false; $('#n-go').disabled = false; $('#update-new').disabled = false; }
     };
+    go.onclick = install;
+    $('#update-new').onclick = () => { if (updating) return; $('#n-title').textContent = `What's new in ${rel.version}`; $('#n-text').textContent = rel.notes || ''; $('#n-go').textContent = `Update to ${rel.version}`; $('#news').showModal(); };
+    $('#n-go').onclick = install; $('#n-close').onclick = () => $('#news').close();
   } catch { /* no connection: try again next start */ }
 }
 

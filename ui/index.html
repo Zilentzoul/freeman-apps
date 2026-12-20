@@ -9,13 +9,12 @@
 <body>
 <header class="top">
   <div class="brand"><img src="icon.png" alt="" width="40" height="40"><div><h1>LetxCode Apps</h1><p>Install, open and remove the apps built by LetxCode.</p></div></div>
-  <button class="btn ghost" id="refresh" type="button">Check for new apps</button>
+  <div class="top-acts">
+    <button class="btn ghost" id="refresh" type="button">Check for new apps</button>
+    <span class="upd hide" id="update"><button class="btn gold sm" id="update-go" type="button"></button><button class="link sm" id="update-new" type="button">What's new</button></span>
+  </div>
 </header>
-
-<div class="banner hide" id="update" role="status">
-  <span id="update-text"></span>
-  <button class="btn gold" id="update-go" type="button">Install the update</button>
-</div>
+<p class="note hide" id="update-say" role="status"></p>
 <p class="note hide" id="source" role="status"></p>
 
 <main>
@@ -30,6 +29,8 @@
     <button class="link danger" id="remove-all" type="button">Uninstall all apps</button>
   </div>
 </footer>
+
+<dialog id="news"><div class="dlg"><h2 id="n-title"></h2><p id="n-text"></p><div class="dlg-actions"><button class="btn ghost" id="n-close" type="button">Close</button><button class="btn gold" id="n-go" type="button"></button></div></div></dialog>
 
 <dialog id="confirm"><form method="dialog" class="dlg">
   <h2 id="c-title"></h2><p id="c-text"></p>

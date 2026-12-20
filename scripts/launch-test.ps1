@@ -119,12 +119,25 @@ for ($round = 1; $round -le 5; $round++) {
     for ($i = 0; $i -lt 60; $i++) {
       $b = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $cond)
       if ($b) {
-        $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        # 1.3.1: a real mouse click in the middle of the button, as a person makes it. UI Automation's Invoke on a
+        # WebView2 page that has just been built was sometimes lost (round 1 only), which is not what a person meets.
+        Add-Type -Namespace LT -Name M -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, System.UIntPtr e);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
+'@
+        [void][LT.M]::SetForegroundWindow([IntPtr]$h); Start-Sleep -Milliseconds 300
+        $r = $b.Current.BoundingRectangle
+        if ($r.Width -gt 0) {
+          [void][LT.M]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 150
+          [LT.M]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [LT.M]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+          $how = 'clicked'
+        } else { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); $how = 'invoked (no on-screen box)' }
         Start-Sleep 8
         # What the window says afterwards (its toast reads "TimeMaster is open in its own window." or the error).
         $said = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
           ForEach-Object { $_.Current.Name } | Where-Object { $_ -match 'open|error|could not|not' } | Select-Object -Unique -First 6
-        return ('pressed; the window says: ' + ($said -join ' | '))
+        return ($how + '; the window says: ' + ($said -join ' | '))
       }
       Start-Sleep -Milliseconds 500
     }
