@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0] - 2026-12-20
+- A new look: a dark window with every app on a card, in the style of a modern app suite. Each card shows the app's live version, a **Website** link, **By LetxCode**, whether it is installed, the day it was last updated and one **Open** or **Install** button, with **Uninstall** and a **…** menu beside it (try without installing, open the website in your browser, what's new).
+- **New version x → y** on a card when an app has changed since you last looked, with **What's new** listing the changes from the app itself. Opening the app or reading the changes clears it.
+- **Search**, **Sort** (A–Z, Z–A, new versions first) and **Cards or List**, remembered on this computer. Installed apps come first, then **Not installed**.
+- An update to LetxCode Apps itself is a slim strip above the apps (**What's new**, **Update and restart**, and a button to hide it until the next version). The footer says when the apps were last checked.
+- Safer reading of each app's version: only from secure (https) addresses, never following a redirect to an insecure one, at most 64 KB, and shown as plain text without hidden direction marks.
+
 ## [1.3.1] - 2026-12-20
 - A quieter update. When a new LetxCode Apps is out, one small **Update to 1.3.1** button sits beside **Check for new apps**, instead of a yellow band across the window that repeated the whole list of changes. **What's new** beside it shows the changes when you want them, with the same button to update. While it downloads the button says **Downloading…**; only a problem gets its own line.
 - Pressing **Update** a second time, from **What's new**, while the first download runs no longer starts a second download.

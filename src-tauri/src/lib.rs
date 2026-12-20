@@ -252,12 +252,53 @@ struct StateAnswer { installed: BTreeMap<String, Installed>, version: &'static s
 #[tauri::command]
 fn state(app: AppHandle) -> StateAnswer { StateAnswer { installed: load_state(&app).installed, version: env!("CARGO_PKG_VERSION") } }
 
+/// 1.4.0: an app's version.json, read with care: https only, redirects only to https (at most 3), and at most 64 KB.
+async fn small_json(url: &str) -> Option<serde_json::Value> {
+    if !url.starts_with("https://") { return None; }
+    let c = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .user_agent(concat!("LetxCodeApps/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::custom(|a| if a.url().scheme() == "https" && a.previous().len() < 3 { a.follow() } else { a.stop() }))
+        .build().ok()?;
+    let mut r = c.get(format!("{url}?v={}", now())).send().await.ok()?;
+    if !r.status().is_success() || r.url().scheme() != "https" { return None; }
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = r.chunk().await.ok()? { buf.extend_from_slice(&chunk); if buf.len() > 64 * 1024 { return None; } }
+    serde_json::from_slice(&buf).ok()
+}
+
 #[tauri::command]
 async fn app_version(url: String) -> Option<String> {
-    if !url.starts_with("https://") { return None; }
-    let v: serde_json::Value = client().ok()?.get(format!("{url}?v={}", now())).send().await.ok()?.json().await.ok()?;
+    let v = small_json(&url).await?;
     v.get("version").and_then(|x| x.as_str()).map(String::from)
 }
+
+/// 1.4.0: what an app's card shows: its live version, the day it was built and its latest notes, read from the app's
+/// own version.json. Only plain text, cut to size: at most 3 versions, 6 lines each, 300 characters a line.
+#[derive(Serialize, Debug, PartialEq)]
+struct Note { version: String, items: Vec<String> }
+#[derive(Serialize, Debug, PartialEq)]
+struct AppInfo { version: String, built: String, notes: Vec<Note> }
+
+// No control characters and no bidirectional formatting marks (they can make text read in a different order).
+fn plain(s: &str, max: usize) -> String {
+    s.chars().filter(|c| !c.is_control() && !matches!(*c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')).take(max).collect::<String>().trim().to_string()
+}
+
+fn info_of(v: &serde_json::Value) -> Option<AppInfo> {
+    let version = plain(v.get("version")?.as_str()?, 20);
+    if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit() || c == '.') { return None; }
+    let built = v.get("built").and_then(|x| x.as_str()).map(|x| plain(x, 10)).filter(|x| x.chars().all(|c| c.is_ascii_digit() || c == '-')).unwrap_or_default();
+    let notes = v.get("notes").and_then(|x| x.as_array()).map(|a| a.iter().take(3).filter_map(|n| {
+        let ver = plain(n.get("version")?.as_str()?, 20);
+        let items = n.get("items")?.as_array()?.iter().filter_map(|i| i.as_str()).map(|i| plain(i, 300)).filter(|i| !i.is_empty()).take(6).collect::<Vec<_>>();
+        Some(Note { version: ver, items })
+    }).collect()).unwrap_or_default();
+    Some(AppInfo { version, built, notes })
+}
+
+#[tauri::command]
+async fn app_info(url: String) -> Option<AppInfo> { info_of(&small_json(&url).await?) }
 
 #[tauri::command]
 async fn install(app: AppHandle, item: App, desktop: bool) -> Res<()> {
@@ -421,7 +462,7 @@ pub fn run() {
             if !handle_args(&handle, &args) { show_main(&handle); }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![catalog, state, app_version, install, uninstall, uninstall_all, open_app, open_in_browser, check_update, apply_update])
+        .invoke_handler(tauri::generate_handler![catalog, state, app_version, app_info, install, uninstall, uninstall_all, open_app, open_in_browser, check_update, apply_update])
         .run(tauri::generate_context!())
         .expect("LetxCode Apps could not start");
 }
@@ -429,6 +470,19 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn app_info_is_plain_and_small() {
+        let long = "x".repeat(900);
+        let v = serde_json::json!({ "version": "2.10.0", "built": "2026-12-20", "notes": [
+            { "version": "2.10.0", "items": ["A bell\u{0007} for\u{202E} notifications", long, "3", "4", "5", "6", "7"] },
+            { "version": "2.9.0", "items": ["Clock"] }, { "version": "2.8.0", "items": [] }, { "version": "2.7.0", "items": ["too old"] } ] });
+        let i = info_of(&v).unwrap();
+        assert_eq!(i.version, "2.10.0"); assert_eq!(i.built, "2026-12-20");
+        assert_eq!(i.notes.len(), 3); assert_eq!(i.notes[0].items.len(), 6);
+        assert_eq!(i.notes[0].items[0], "A bell for notifications"); assert_eq!(i.notes[0].items[1].chars().count(), 300);
+        assert!(info_of(&serde_json::json!({ "version": "<b>1</b>" })).is_none());
+        assert!(info_of(&serde_json::json!({ "built": "2026-12-20" })).is_none());
+        assert_eq!(info_of(&serde_json::json!({ "version": "1.0.0", "built": "<x>" })).unwrap().built, "");
+    }
     #[test] fn update_only_from_own_releases() {
         assert!(release_url("https://github.com/Zilentzoul/freeman-apps/releases/download/v1.3.1/LetxCodeApps-setup-x64.exe").is_some());
         assert!(release_url("https://github.com/LetxCodeHQ/letxcode-apps/releases/download/v1.3.1/LetxCodeApps-setup-x64.exe").is_some());

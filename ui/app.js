@@ -1,15 +1,34 @@
 // The LetxCode Apps window. Everything that touches the computer happens in Rust (src-tauri/src/lib.rs).
+// 1.4.0: a grid of cards (or a list), search and sort, each app's live version and what changed since you last looked.
 const { invoke } = window.__TAURI__.core;
 const $ = s => document.querySelector(s);
 const SITE = 'https://letxcode.netlify.app';
-let apps = [], installed = {}, busy = false;
+let apps = [], installed = {}, busy = false, checkedAt = 0;
+const info = {};   // id -> { version, built, notes } from the app's own version.json
+
+const keep = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+let view = keep.get('lx-view', 'grid'), sort = keep.get('lx-sort', 'name'), query = '';
+const seen = (s => s && typeof s === 'object' && !Array.isArray(s) ? s : {})(keep.get('lx-seen', {}));   // id -> the version of the app the person last saw here
+const cardOf = id => document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
 
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) k === 'class' ? n.className = v : k === 'colour' ? n.style.setProperty('--c', v) : k.startsWith('on') ? n.addEventListener(k.slice(2), v) : n.setAttribute(k, v);
-  for (const k of kids) if (k != null) n.append(k);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') n.className = v; else if (k === 'colour') n.style.setProperty('--c', v);
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v);
+  }
+  for (const c of kids) if (c != null) n.append(c);
   return n;
 };
+const svg = d => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', d); s.append(p); return s; };
+const I = { out: 'M14 5h5v5M19 5l-8 8M18 14v5H5V6h5', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6', more: 'M5 12h.01M12 12h.01M19 12h.01' };
+
+const parts = v => String(v || '0').split('.').map(x => parseInt(x, 10) || 0);
+const newer = (a, b) => { const x = parts(a), y = parts(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+const day = s => { const d = /^\d{4}-\d{2}-\d{2}$/.test(s || '') ? new Date(s + 'T12:00:00Z') : null; return d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; };
+const isNew = a => { const i = info[a.id]; return !!(i && seen[a.id] && newer(i.version, seen[a.id])); };
+const markSeen = a => { const i = info[a.id]; if (i && seen[a.id] !== i.version) { seen[a.id] = i.version; keep.set('lx-seen', seen); paintInfo(a); } };
 
 function confirmBox(title, text, yes) {
   return new Promise(res => {
@@ -19,13 +38,19 @@ function confirmBox(title, text, yes) {
   });
 }
 
-async function act(row, fn, done) {
+async function act(card, fn, done) {
   if (busy) return; busy = true;
-  row.querySelectorAll('button').forEach(b => b.disabled = true);
-  const msg = row.querySelector('.msg'); msg.className = 'msg'; msg.textContent = 'Working…';
+  card.querySelectorAll('button').forEach(b => b.disabled = true);
+  const msg = card.querySelector('.msg'); msg.className = 'msg'; msg.textContent = 'Working…';
   try { await fn(); msg.className = 'msg good'; msg.textContent = done; await reloadState(); }
   catch (err) { msg.className = 'msg bad'; msg.textContent = String(err); }
-  finally { busy = false; row.querySelectorAll('button').forEach(b => b.disabled = false); }
+  finally { busy = false; card.querySelectorAll('button').forEach(b => b.disabled = false); }
+}
+const openApp = (a, card, extra) => { markSeen(a); act(card, () => invoke('open_app', { id: a.id, name: a.name, url: a.open }), extra || `${a.name} is open in its own window.`); };
+const install = (a, card) => act(card, () => invoke('install', { item: a, desktop: $('#desktop').checked }), `${a.name} is installed. Open it from here or from the Start menu.`);
+async function uninstall(a, card) {
+  if (await confirmBox(`Uninstall ${a.name}?`, `This removes ${a.name}'s Start menu entry and desktop icon, and signs you out of it on this computer. Your school's data stays safe online.`, `Uninstall ${a.name}`))
+    act(card, () => invoke('uninstall', { id: a.id }), `${a.name} is uninstalled.`);
 }
 
 // The icon: the copy inside LetxCode Apps first, then the website, then its Cloudflare copy, then the app's first letter.
@@ -34,69 +59,155 @@ function appIcon(a) {
   const tries = [];
   if (BUNDLED.includes(a.id)) tries.push(`icons/${a.id}.png`);
   if (a.icon) tries.push(a.icon, a.icon.replace('https://ffasante.netlify.app/', 'https://ffasante.pages.dev/'));
-  const img = el('img', { alt: '', width: '56', height: '56' });
-  const letter = el('span', { class: 'letter hide', colour: a.colour || '#14213d' }, (a.name || '?').slice(0, 1));
+  const img = el('img', { alt: '', width: '40', height: '40' });
+  const letter = el('span', { class: 'letter hide', colour: a.colour || '#3b4fd8' }, (a.name || '?').slice(0, 1));
   let i = 0;
   const next = () => { if (i < tries.length) img.src = tries[i++]; else { img.classList.add('hide'); letter.classList.remove('hide'); } };
-  img.addEventListener('error', next);
-  next();
+  img.addEventListener('error', next); next();
   return el('div', { class: 'icon' }, img, letter);
 }
 
+/* What's new in an app: the notes newer than the version the person last saw here (or the latest), from its version.json. */
+function showNotes(a) {
+  const i = info[a.id]; if (!i) return;
+  const from = seen[a.id], list = i.notes.filter(n => !from || newer(n.version, from));
+  const box = $('#n-text'); box.replaceChildren();
+  for (const n of (list.length ? list : i.notes.slice(0, 1))) box.append(el('h3', {}, `Version ${n.version}`), el('ul', {}, ...n.items.map(t => el('li', {}, t))));
+  if (!i.notes.length) box.append(el('p', {}, 'No notes were published with this version.'));
+  $('#n-kick').textContent = "WHAT'S NEW";
+  $('#n-title').textContent = from && newer(i.version, from) ? `${a.name} ${from} → ${i.version}` : `${a.name} ${i.version}`;
+  const go = $('#n-go'); go.textContent = `Open ${a.name}`; go.classList.remove('hide');
+  go.onclick = () => { $('#news').close(); const card = cardOf(a.id); if (card) openApp(a, card); };
+  $('#news').showModal(); markSeen(a);
+}
+
+/* The "…" menu of a card: the actions that do not need a button of their own. */
+function openMenu(a, btn, card) {
+  const m = $('#menu'), isIn = !!installed[a.id], items = [];
+  if (!isIn) items.push(['Try it without installing', () => openApp(a, card, `${a.name} is open. Install it to keep it in the Start menu.`)]);
+  for (const l of a.links || []) items.push([l.label, () => act(card, () => invoke('open_app', { id: `${a.id}-${l.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name: `${a.name}: ${l.label}`, url: l.url }), `${l.label} is open in its own window.`)]);
+  items.push([`Open ${a.name}'s website in your browser`, () => invoke('open_in_browser', { url: a.open })]);
+  if (info[a.id]) items.push([`What's new in ${a.name}`, () => showNotes(a)]);
+  if (isIn) items.push([`Uninstall ${a.name}`, () => uninstall(a, card), 'danger']);
+  m.replaceChildren(...items.map(([t, fn, cls]) => el('button', { type: 'button', role: 'menuitem', class: cls, onclick: () => { closeMenu(); fn(); } }, t)));
+  m.classList.remove('hide');
+  const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+  m.style.top = (r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + 'px';
+  btn.setAttribute('aria-expanded', 'true'); m.dataset.for = a.id; m._btn = btn;
+  m.querySelector('button').focus();
+}
+function closeMenu(back) {
+  const m = $('#menu'); if (m.classList.contains('hide')) return;
+  m.classList.add('hide'); if (m._btn) { m._btn.setAttribute('aria-expanded', 'false'); if (back) m._btn.focus(); }
+}
+document.addEventListener('mousedown', e => { if (!e.target.closest('#menu, .more')) closeMenu(); });
+document.addEventListener('keydown', e => {
+  const m = $('#menu'); if (m.classList.contains('hide')) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeMenu(true); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const b = [...m.querySelectorAll('button')], i = b.indexOf(document.activeElement); b[(i + (e.key === 'ArrowDown' ? 1 : b.length - 1)) % b.length].focus(); }
+});
+addEventListener('resize', () => closeMenu());
+
+function card(a) {
+  const isIn = !!installed[a.id];
+  const c = el('li', { class: 'card', colour: a.colour || '#3b4fd8', 'data-id': a.id });
+  const primary = isIn
+    ? el('button', { class: 'btn white primary', type: 'button', 'aria-label': `Open ${a.name}`, onclick: () => openApp(a, c) }, 'Open')
+    : el('button', { class: 'btn white primary', type: 'button', 'aria-label': `Install ${a.name}`, onclick: () => install(a, c) }, 'Install');
+  const more = el('button', { class: 'icon-btn more', type: 'button', 'aria-label': `More for ${a.name}`, title: 'More', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: e => { const m = $('#menu'); if (!m.classList.contains('hide') && m.dataset.for === a.id) closeMenu(); else openMenu(a, e.currentTarget, c); } }, svg(I.more));
+  c.append(
+    el('div', { class: 'strip' }, el('span', { class: 'v' }, ''),
+      el('button', { class: 'ext', type: 'button', 'aria-label': `${a.name} website, in your browser`, onclick: () => invoke('open_in_browser', { url: a.open }) }, 'Website', svg(I.out))),
+    el('div', { class: 'head' }, appIcon(a), el('div', {},
+      el('div', { class: 'nm' }, el('h3', {}, a.name), el('span', { class: 'by' }, 'by LetxCode')),
+      el('p', { class: 'tagline' }, a.tagline || ''))),
+    el('span', { class: 'chip' + (isIn ? ' on' : '') }, isIn ? 'Installed' : 'Not installed'),
+    el('p', { class: 'desc' }, ''),
+    el('p', { class: 'msg', role: 'status' }),
+    el('div', { class: 'acts' }, primary,
+      isIn ? el('button', { class: 'icon-btn', type: 'button', 'aria-label': `Uninstall ${a.name}`, title: `Uninstall ${a.name}`, onclick: () => uninstall(a, c) }, svg(I.trash)) : null,
+      more));
+  paintInfo(a, c);
+  return c;
+}
+
+/* The parts of a card that come from the app's live version.json: version strip, the new-version chip, the date. */
+function paintInfo(a, c = cardOf(a.id)) {
+  if (!c) return;
+  const i = info[a.id], v = c.querySelector('.v'), chip = c.querySelector('.chip'), desc = c.querySelector('.desc'), isIn = !!installed[a.id];
+  const nw = isNew(a);
+  c.classList.toggle('newer', nw);
+  v.replaceChildren();
+  if (i) { if (nw) v.append(el('span', {}, `v${seen[a.id]} `), el('b', { class: 'up' }, `→ v${i.version}`)); else v.append(el('b', {}, `v${i.version}`)); }
+  else v.textContent = 'Live web app';
+  chip.className = 'chip' + (nw ? ' new' : isIn ? ' on' : '');
+  chip.textContent = nw ? `New version ${seen[a.id]} → ${i.version}` : isIn ? 'Installed' : 'Not installed';
+  desc.replaceChildren();
+  if (i) {
+    if (i.built) desc.append(`Last updated: ${day(i.built)}. `);
+    if (i.notes.length) desc.append(el('button', { class: 'mono-link', type: 'button', onclick: () => showNotes(a) }, nw ? "What's new" : 'Release notes'));
+  } else desc.append('Always the newest version: it opens the live website.');
+}
+
 function render() {
-  const list = $('#apps'); list.replaceChildren();
-  if (!apps.length) { list.append(el('li', { class: 'loading' }, 'No apps to show yet. Check your connection and press Check for new apps.')); return; }
-  for (const a of apps) {
-    const isIn = !!installed[a.id];
-    const ver = el('span', { class: 'ver' });
-    const row = el('li', { class: 'app', colour: a.colour || '#14213d' },
-      appIcon(a),
-      el('div', {}, el('h2', {}, a.name), el('p', {}, a.tagline || ''),
-        el('div', { class: 'meta' }, el('span', { class: 'pill' + (isIn ? ' on' : '') }, isIn ? 'Installed' : 'Not installed'), ver)),
-      el('div', { class: 'acts' },
-        isIn
-          ? el('button', { class: 'btn app-c', type: 'button', onclick: () => act(row, () => invoke('open_app', { id: a.id, name: a.name, url: a.open }), `${a.name} is open in its own window.`) }, `Open ${a.name}`)
-          : el('button', { class: 'btn app-c', type: 'button', onclick: () => act(row, () => invoke('install', { item: a, desktop: $('#desktop').checked }), `${a.name} is installed. Open it from here or from the Start menu.`) }, `Install ${a.name}`),
-        !isIn ? el('button', { class: 'btn ghost', type: 'button', onclick: () => act(row, () => invoke('open_app', { id: a.id, name: a.name, url: a.open }), `${a.name} is open. Install it to keep it in the Start menu.`) }, 'Try it without installing') : null,
-        ...(a.links || []).map(l => el('button', { class: 'btn ghost', type: 'button', onclick: () => act(row, () => invoke('open_app', { id: `${a.id}-${l.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name: `${a.name}: ${l.label}`, url: l.url }), `${l.label} is open in its own window.`) }, l.label)),
-        isIn ? el('button', { class: 'btn danger', type: 'button', onclick: async () => {
-          if (await confirmBox(`Uninstall ${a.name}?`, `This removes ${a.name}'s Start menu entry and desktop icon, and signs you out of it on this computer. Your school's data stays safe online.`, `Uninstall ${a.name}`))
-            act(row, () => invoke('uninstall', { id: a.id }), `${a.name} is uninstalled.`);
-        }, 'aria-label': `Uninstall ${a.name}` }, 'Uninstall') : null),
-      el('p', { class: 'msg', role: 'status' }));
-    list.append(row);
-    if (a.version_url) invoke('app_version', { url: a.version_url }).then(v => { if (v) ver.textContent = `Version ${v}, always the latest`; });
-  }
+  closeMenu();
+  const main = $('#main'), q = query.trim().toLowerCase();
+  document.body.classList.toggle('list', view === 'list');
+  $('#view-grid').setAttribute('aria-pressed', String(view === 'grid')); $('#view-list').setAttribute('aria-pressed', String(view === 'list'));
+  $('#count').textContent = `${apps.length} app${apps.length === 1 ? '' : 's'}`;
+  if (!apps.length) { main.replaceChildren(el('p', { class: 'empty' }, 'No apps to show yet. Check your connection and press Check for new apps.')); return; }
+  let list = apps.filter(a => !q || `${a.name} ${a.tagline || ''}`.toLowerCase().includes(q));
+  list.sort((x, y) => sort === 'name-desc' ? y.name.localeCompare(x.name) : sort === 'new' ? (isNew(y) - isNew(x)) || x.name.localeCompare(y.name) : x.name.localeCompare(y.name));
+  if (!list.length) { main.replaceChildren(el('p', { class: 'empty' }, `No app matches "${query.trim()}".`)); return; }
+  const groups = [['Installed', list.filter(a => installed[a.id])], ['Not installed', list.filter(a => !installed[a.id])]].filter(g => g[1].length);
+  main.replaceChildren(...groups.flatMap(([t, g]) => [el('h2', { class: 'sec' }, `${t} (${g.length})`), el('ul', { class: 'grid' }, ...g.map(card))]));
 }
 
 async function reloadState() { const s = await invoke('state'); installed = s.installed || {}; $('#ver').textContent = `LetxCode Apps ${s.version}`; render(); }
 
+async function loadInfo() {
+  await Promise.all(apps.filter(a => a.version_url).map(async a => {
+    try { const i = await invoke('app_info', { url: a.version_url }); if (!i) return; info[a.id] = i; if (!seen[a.id]) { seen[a.id] = i.version; keep.set('lx-seen', seen); } paintInfo(a); } catch { /* offline: the card says it opens the live site */ }
+  }));
+  if (sort === 'new') render();
+}
+
 async function loadCatalog() {
-  $('#refresh').disabled = true;
+  const r0 = $('#refresh'); r0.disabled = true; r0.classList.add('spin');
   try {
     const r = await invoke('catalog');
     apps = r.catalog.apps || [];
     const src = $('#source');
     if (r.source === 'online') src.classList.add('hide');
     else { src.textContent = r.source === 'saved' ? 'Offline: showing the list of apps saved last time.' : 'Offline: showing the list of apps this version came with.'; src.classList.remove('hide'); }
-  } catch (err) { apps = []; }
-  finally { $('#refresh').disabled = false; }
-  await reloadState();
+  } catch { apps = []; }
+  finally { r0.disabled = false; r0.classList.remove('spin'); }
+  await reloadState(); checkedAt = Date.now(); tick();
+  loadInfo();
 }
+function tick() {
+  if (!checkedAt) return;
+  const m = Math.floor((Date.now() - checkedAt) / 60000);
+  $('#checked').textContent = `Checked ${m < 1 ? 'just now' : m === 1 ? '1 min ago' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ago`}`;
+}
+setInterval(tick, 30000);
 
-/* An update to LetxCode Apps itself: one small button beside "Check for new apps" (1.3.1). The notes wait behind
-   "What's new"; while it downloads the button says so, and only a problem gets a line of its own. The apps inside
-   (TimeMaster, VoxPulse…) need no update here: each opens its live website, so it is always the newest version. */
+/* An update to LetxCode Apps itself: a slim strip above the apps (1.4.0; a small button since 1.3.1). The notes wait
+   behind "What's new"; while it downloads the button says so, and only a problem gets a line of its own. The apps
+   inside need no update here: each opens its live website, so it is always the newest version. */
 async function checkUpdate() {
   try {
     const rel = await invoke('check_update'); if (!rel) return;
+    if (keep.get('lx-hide-update', '') === rel.version) return;
     const go = $('#update-go'), say = $('#update-say');
-    go.textContent = `Update to ${rel.version}`;
-    go.title = `Download LetxCode Apps ${rel.version} and restart it. Your apps stay installed.`;
+    $('#update-text').textContent = `LetxCode Apps ${rel.version} is available. Your apps stay installed.`;
+    go.textContent = 'Update and restart';
+    go.setAttribute('aria-label', `Update LetxCode Apps to ${rel.version} and restart it`);
     $('#update').classList.remove('hide');
     $('#update-new').classList.toggle('hide', !rel.notes);
     let updating = false; // one download at a time, from either button
-    const install = async () => {
+    const run = async () => {
       if (updating) return; updating = true;
       $('#news').open && $('#news').close();
       go.disabled = true; $('#n-go').disabled = true; $('#update-new').disabled = true;
@@ -105,17 +216,29 @@ async function checkUpdate() {
       catch (err) { go.textContent = 'Try the update again'; say.className = 'note bad'; say.textContent = `The update did not download: ${err}`; }
       finally { updating = false; go.disabled = false; $('#n-go').disabled = false; $('#update-new').disabled = false; }
     };
-    go.onclick = install;
-    $('#update-new').onclick = () => { if (updating) return; $('#n-title').textContent = `What's new in ${rel.version}`; $('#n-text').textContent = rel.notes || ''; $('#n-go').textContent = `Update to ${rel.version}`; $('#news').showModal(); };
-    $('#n-go').onclick = install; $('#n-close').onclick = () => $('#news').close();
+    go.onclick = run;
+    $('#update-new').onclick = () => {
+      if (updating) return;
+      $('#n-kick').textContent = 'LETXCODE APPS'; $('#n-title').textContent = `What's new in ${rel.version}`;
+      $('#n-text').textContent = rel.notes || '';
+      const n = $('#n-go'); n.textContent = 'Update and restart'; n.classList.remove('hide'); n.onclick = run;
+      $('#news').showModal();
+    };
+    $('#update-hide').onclick = () => { keep.set('lx-hide-update', rel.version); $('#update').classList.add('hide'); };
   } catch { /* no connection: try again next start */ }
 }
 
+$('#n-close').addEventListener('click', () => $('#news').close());
 $('#refresh').addEventListener('click', loadCatalog);
+$('#search').addEventListener('input', e => { query = e.target.value; render(); });
+$('#sort').value = sort;
+$('#sort').addEventListener('change', e => { sort = e.target.value; keep.set('lx-sort', sort); render(); });
+$('#view-grid').addEventListener('click', () => { view = 'grid'; keep.set('lx-view', view); render(); });
+$('#view-list').addEventListener('click', () => { view = 'list'; keep.set('lx-view', view); render(); });
 $('#site').addEventListener('click', () => invoke('open_in_browser', { url: SITE }));
 $('#talk').addEventListener('click', () => invoke('open_in_browser', { url: SITE + '/#start' }));
 $('#remove-all').addEventListener('click', async () => {
-  if (!Object.keys(installed).length) return;
+  if (!Object.keys(installed).length) { $('#source').textContent = 'No apps are installed yet.'; $('#source').classList.remove('hide'); return; }
   if (await confirmBox('Uninstall all apps?', 'This removes every app installed by LetxCode Apps from this computer: Start menu entries, desktop icons and sign-ins. LetxCode Apps itself stays.', 'Uninstall all apps')) {
     try { const n = await invoke('uninstall_all'); await reloadState(); $('#source').textContent = `${n} app${n === 1 ? '' : 's'} uninstalled.`; $('#source').classList.remove('hide'); }
     catch (err) { $('#source').textContent = String(err); $('#source').classList.remove('hide'); }
