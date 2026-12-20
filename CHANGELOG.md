@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.3.1] - 2026-12-20
+- A quieter update. When a new LetxCode Apps is out, one small **Update to 1.3.1** button sits beside **Check for new apps**, instead of a yellow band across the window that repeated the whole list of changes. **What's new** beside it shows the changes when you want them, with the same button to update. While it downloads the button says **Downloading…**; only a problem gets its own line.
+- The apps themselves never need updating here: each one opens its live website, so TimeMaster and VoxPulse are always the newest version.
+
 ## [1.3.0] - 2026-12-19
 - Apps open every time. In 1.2.0 the Open button could leave LetxCode Apps busy ("Working…") and sometimes no window came at all; now the app's window opens at once.
 - Closing an app now closes it properly. Before, an app opened from the Start menu or the desktop icon left LetxCode Apps running out of sight, holding about 280 MB of memory until you signed out or restarted, and each opening carried a hidden second copy of the browser engine (about 530 MB instead of 280 MB).
