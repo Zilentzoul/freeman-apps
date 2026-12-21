@@ -381,6 +381,8 @@ fn cache_dirs(web: &std::path::Path) -> Vec<PathBuf> {
 /// are emptied, and the next Open loads the newest version straight from its website. The person stays signed in.
 #[tauri::command]
 async fn refresh_app(app: AppHandle, id: String) -> Res<()> {
+    // only a plain app id: an empty or altered one could point at another app's folder or at all of them
+    if id.is_empty() || safe(&id) != id || id.len() > 40 { return Err("That app could not be updated.".into()); }
     let label = format!("app-{}", safe(&id));
     for w in app.webview_windows().into_values() {
         let l = w.label().to_string();
