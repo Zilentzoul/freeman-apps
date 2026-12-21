@@ -45,8 +45,9 @@ async function act(card, fn, done) {
   // 1.5.0: the list is drawn again after the change, so the result is said on the new card (it used to vanish with
   // the old one, and Open, Install and Update looked as if nothing had happened)
   const say = (cls, text) => { const m = (cardOf(card.dataset.id) || card).querySelector('.msg'); if (m) { m.className = cls; m.textContent = text; } };
-  try { await fn(); say('msg good', done); await reloadState(); say('msg good', done); }
-  catch (err) { say('msg bad', String(err)); }
+  let did = false;
+  try { await fn(); did = true; say('msg good', done); await reloadState(); say('msg good', done); }
+  catch (err) { if (!did) say('msg bad', String(err)); }   // the list failing to redraw is not the action failing
   finally { busy = false; card.querySelectorAll('button').forEach(b => b.disabled = false); }
 }
 const openApp = (a, card, extra, keepNew) => { if (!keepNew) markSeen(a); act(card, () => invoke('open_app', { id: a.id, name: a.name, url: a.open }), extra || `${a.name} is open in its own window.`); };

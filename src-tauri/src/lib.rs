@@ -335,6 +335,46 @@ async fn install(app: AppHandle, item: App, desktop: bool) -> Res<()> {
     save_state(&app, &s)
 }
 
+/// 1.5.0: a plain app id (what the catalog gives): letters, digits, dashes and underscores, starting with a letter or
+/// digit, and not empty.
+fn plain_id(id: &str) -> bool { id.len() <= 40 && id.chars().next().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false) && safe(id) == id }
+
+/// 1.5.0: whether a window label or data folder name (without "app-") is this app's own or one of its extra windows
+/// ("<id>-<label>"), and not another app's whose id merely starts the same way ("time" and "time-master").
+fn belongs(name: &str, id: &str, others: &[String]) -> bool {
+    if name == id { return true; }
+    if !name.starts_with(&format!("{id}-")) { return false; }
+    !others.iter().any(|o| o.len() > id.len() && (name == o.as_str() || name.starts_with(&format!("{o}-"))))
+}
+
+/// 1.5.0: the folders an app keeps its window data in: its own and its extra windows', real folders only (a link or
+/// junction planted in the data folder is never followed).
+fn app_web_dirs(app: &AppHandle, id: &str, others: &[String]) -> Res<Vec<PathBuf>> {
+    let mut dirs = vec![web_dir(app, id)?];
+    if let Ok(rd) = fs::read_dir(data_dir(app)?.join("webdata")) {
+        for d in rd.flatten() {
+            let real = d.file_type().map(|t| t.is_dir() && !t.is_symlink()).unwrap_or(false);
+            let n = d.file_name().to_string_lossy().to_string();
+            if real && n != id && belongs(&n, id, others) { dirs.push(d.path()); }
+        }
+    }
+    Ok(dirs)
+}
+
+/// 1.5.0: close an app's windows and wait (up to two seconds) until they are really gone, so the next Open makes a
+/// fresh one rather than finding the closing one.
+async fn close_app_windows(app: &AppHandle, id: &str, others: &[String]) {
+    let mine = |l: &str| l.strip_prefix("app-").map(|n| belongs(n, id, others)).unwrap_or(false);
+    for w in app.webview_windows().into_values() {
+        let l = w.label().to_string();
+        if mine(&l) { let _ = w.destroy(); release(&l); }
+    }
+    for _ in 0..20 {
+        if !app.webview_windows().keys().any(|l| mine(l)) { break; }
+        let _ = tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(100))).await;
+    }
+}
+
 #[tauri::command]
 fn uninstall(app: AppHandle, id: String) -> Res<()> {
     let mut s = load_state(&app);
@@ -342,14 +382,14 @@ fn uninstall(app: AppHandle, id: String) -> Res<()> {
     if let Some(w) = app.get_webview_window(&format!("app-{}", safe(&id))) { let _ = w.destroy(); }
     remove_shortcuts(&rec.name);
     let _ = fs::remove_file(icon_path(&app, &id)?);
-    // The app's own window data, and that of its extra windows (an owner's room is "<id>-<label>").
-    let root = data_dir(&app)?.join("webdata");
-    let prefix = format!("{}-", safe(&id));
-    let mut dirs = vec![web_dir(&app, &id)?];
-    if let Ok(rd) = fs::read_dir(&root) {
-        for d in rd.flatten() { if d.file_name().to_string_lossy().starts_with(&prefix) { dirs.push(d.path()); } }
+    // The app's own window data, and that of its extra windows (an owner's room is "<id>-<label>"); only for a plain
+    // id, so an odd one can never reach another app's folder or all of them.
+    let mut others: Vec<String> = s.installed.keys().cloned().collect();
+    others.push(id.clone());
+    let dirs = if plain_id(&id) { app_web_dirs(&app, &id, &others)? } else { vec![] };
+    for w in app.webview_windows().into_values() {
+        if plain_id(&id) && w.label().strip_prefix("app-").map(|n| belongs(n, &id, &others)).unwrap_or(false) { let _ = w.destroy(); }
     }
-    for w in app.webview_windows().into_values() { if w.label().starts_with(&format!("app-{prefix}")) { let _ = w.destroy(); } }
     for web in dirs { if web.exists() && fs::remove_dir_all(&web).is_err() { s.pending_delete.push(web); } }
     save_state(&app, &s)
 }
@@ -382,18 +422,10 @@ fn cache_dirs(web: &std::path::Path) -> Vec<PathBuf> {
 #[tauri::command]
 async fn refresh_app(app: AppHandle, id: String) -> Res<()> {
     // only a plain app id: an empty or altered one could point at another app's folder or at all of them
-    if id.is_empty() || safe(&id) != id || id.len() > 40 { return Err("That app could not be updated.".into()); }
-    let label = format!("app-{}", safe(&id));
-    for w in app.webview_windows().into_values() {
-        let l = w.label().to_string();
-        if l == label || l.starts_with(&format!("{label}-")) { let _ = w.destroy(); release(&l); }
-    }
-    let mut dirs = cache_dirs(&web_dir(&app, &id)?);
-    let root = data_dir(&app)?.join("webdata");
-    let prefix = format!("{}-", safe(&id));
-    if let Ok(rd) = fs::read_dir(&root) {
-        for d in rd.flatten() { if d.file_name().to_string_lossy().starts_with(&prefix) { dirs.extend(cache_dirs(&d.path())); } }
-    }
+    if !plain_id(&id) { return Err("That app could not be updated.".into()); }
+    let others: Vec<String> = load_state(&app).installed.keys().cloned().collect();
+    close_app_windows(&app, &id, &others).await;
+    let dirs: Vec<PathBuf> = app_web_dirs(&app, &id, &others)?.iter().flat_map(|d| cache_dirs(d)).collect();
     tauri::async_runtime::spawn_blocking(move || {
         for d in dirs {
             // WebView2 may hold a file for a moment after its window closes: try again a few times
@@ -503,6 +535,17 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn belongs_keeps_to_its_own_app() {
+        let others = vec!["time".to_string(), "time-master".to_string()];
+        assert!(belongs("time", "time", &others));
+        assert!(belongs("time-owner", "time", &others));
+        assert!(!belongs("time-master", "time", &others));
+        assert!(!belongs("time-master-owner", "time", &others));
+        assert!(belongs("time-master-owner", "time-master", &others));
+        assert!(!belongs("timemaster", "time", &others));
+        assert!(plain_id("timemaster") && plain_id("vox_pulse") && !plain_id("") && !plain_id("../x") && !plain_id("-") && !plain_id("_a"));
+    }
     #[test] fn update_clears_only_old_copies() {
         let web = std::path::Path::new("C:/x/webdata/timemaster");
         let d = cache_dirs(web);
