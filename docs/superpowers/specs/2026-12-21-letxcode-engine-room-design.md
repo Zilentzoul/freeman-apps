@@ -257,7 +257,19 @@ It keeps 1.4.0's dark card grid, which Felix chose. On top of that:
 - **iPhone:** no Apple Developer account, so iPhones use the Home Screen web app.
 - **Approach A:** stated as Claude's pick, which Felix delegated ("be the architect").
 
-## 7. Left to the builder
+## 7. Settled after the builder check (Claude's calls, as the architect)
+
+- **Android: what Open does.** The APK is a light wrapper of the same launcher interface. **Open** shows each app in a Chrome Custom Tab, so sign-ins are kept by Chrome and the app can still be installed from Chrome's menu. It does not open in its own window inside the APK: that would need sign-in storage per app that Android's Tauri does not have, for little gain.
+  - Because a Custom Tab is still Chrome, the APK says "Add to Home Screen from Chrome's menu" only inside the opened app.
+  - **The APK's own update:** it shows "A new version of LetxCode Apps is ready" and opens the release page in the browser to download it. It asks for no permission to install apps, so a hijacked catalog could never make it install anything.
+- **The LetxCode website and `apps.json`.** `ffasante.netlify.app/apps.json` is frozen as it is, with TimeMaster and VoxPulse. Launchers 1.x keep reading it until they update themselves to 2.0.0 (they already offer their own updates), so they never break. Moving the LetxCode website's own app list onto the database is a later phase, in its own repo.
+- **Windows icons for added apps.** The Engine Room stores the app's largest square PNG icon from its manifest (192 px or more). The Windows launcher turns that PNG into the `.ico` the Start menu needs, in Rust, when installing. A built-in `.ico` stays for TimeMaster and VoxPulse; an app with no usable icon gets its first letter on its colour.
+- **Hidden or removed apps on people's devices.** Nothing is removed from anyone's computer silently.
+  - Where the app is installed, its card stays with "No longer offered by LetxCode" and an Uninstall button. Its shortcut keeps opening the site while the site exists.
+  - Where it is not installed, it simply disappears.
+  - Hide and Remove in the Engine Room say exactly this in their confirmation.
+
+## 8. Left to the builder
 
 - Names of tables and functions; the exact rate limits within the bounds above.
 - The category list. It starts as School, Business, Tools.
