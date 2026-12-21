@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.5.0] - 2026-12-21
+- **Update** for installed apps. When an installed app has a new version, its card's main button says **Update to 2.11.1** (in gold) instead of Open. Pressing it closes the app's window, clears the old copies of its pages and files that WebView2 keeps, and opens it again at the new version. You stay signed in: sign-ins, cookies and what the app keeps for you are never touched. **What's new** offers the same Update, and **Open TimeMaster without updating** stays in the card's … menu.
+- Reading **What's new** of an installed app no longer counts as having it: the Update button stays until the app is updated or opened.
+- A new check (`update_clears_only_old_copies`) proves Update clears only the cache folders (Cache, Code Cache, GPU caches, Service Worker) and never Local Storage, IndexedDB, Network, cookies or saved logins.
+
 ## [1.4.0] - 2026-12-20
 - A new look: a dark window with every app on a card, in the style of a modern app suite. Each card shows the app's live version, a **Website** link, **By LetxCode**, whether it is installed, the day it was last updated and one **Open** or **Install** button, with **Uninstall** and a **…** menu beside it (try without installing, open the website in your browser, what's new).
 - **New version x → y** on a card when an app has changed since you last looked, with **What's new** listing the changes from the app itself. Opening the app or reading the changes clears it.

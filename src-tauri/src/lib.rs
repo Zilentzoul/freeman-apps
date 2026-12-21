@@ -370,6 +370,38 @@ async fn open_app(app: AppHandle, id: String, name: String, url: String) -> Res<
     open_window(&app, &id, &name, &url)
 }
 
+/// 1.5.0: the parts of an app's saved web data that hold old copies of its pages and files. Sign-ins, cookies and
+/// what the app keeps for the person (Local Storage, IndexedDB, Network) are never in this list.
+fn cache_dirs(web: &std::path::Path) -> Vec<PathBuf> {
+    let d = web.join("EBWebView").join("Default");
+    ["Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "Service Worker"].iter().map(|n| d.join(n)).collect()
+}
+
+/// 1.5.0: Update. The app's windows close (WebView2 lets go of its files only then), its old copies of pages and files
+/// are emptied, and the next Open loads the newest version straight from its website. The person stays signed in.
+#[tauri::command]
+async fn refresh_app(app: AppHandle, id: String) -> Res<()> {
+    let label = format!("app-{}", safe(&id));
+    for w in app.webview_windows().into_values() {
+        let l = w.label().to_string();
+        if l == label || l.starts_with(&format!("{label}-")) { let _ = w.destroy(); release(&l); }
+    }
+    let mut dirs = cache_dirs(&web_dir(&app, &id)?);
+    let root = data_dir(&app)?.join("webdata");
+    let prefix = format!("{}-", safe(&id));
+    if let Ok(rd) = fs::read_dir(&root) {
+        for d in rd.flatten() { if d.file_name().to_string_lossy().starts_with(&prefix) { dirs.extend(cache_dirs(&d.path())); } }
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        for d in dirs {
+            // WebView2 may hold a file for a moment after its window closes: try again a few times
+            for _ in 0..8 { if !d.exists() || fs::remove_dir_all(&d).is_ok() { break; } std::thread::sleep(Duration::from_millis(250)); }
+            if d.exists() { return Err(format!("An old copy could not be cleared ({}). Close the app's window and press Update again.", d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())); }
+        }
+        Ok(())
+    }).await.map_err(e)?
+}
+
 #[tauri::command]
 fn open_in_browser(app: AppHandle, url: String) -> Res<()> {
     if !url.starts_with("https://") { return Err("Only secure (https) addresses open here.".into()); }
@@ -462,13 +494,22 @@ pub fn run() {
             if !handle_args(&handle, &args) { show_main(&handle); }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![catalog, state, app_version, app_info, install, uninstall, uninstall_all, open_app, open_in_browser, check_update, apply_update])
+        .invoke_handler(tauri::generate_handler![catalog, state, app_version, app_info, install, uninstall, uninstall_all, open_app, refresh_app, open_in_browser, check_update, apply_update])
         .run(tauri::generate_context!())
         .expect("LetxCode Apps could not start");
 }
 
 #[cfg(test)]
 mod tests {
+    #[test] fn update_clears_only_old_copies() {
+        let web = std::path::Path::new("C:/x/webdata/timemaster");
+        let d = cache_dirs(web);
+        assert!(d.iter().all(|p| p.starts_with(web.join("EBWebView").join("Default"))));
+        let names: Vec<String> = d.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect();
+        for keep in ["Local Storage", "IndexedDB", "Network", "Cookies", "Session Storage", "Login Data", "Preferences"] { assert!(!names.iter().any(|n| n == keep), "{keep} must stay"); }
+        assert!(names.iter().any(|n| n == "Service Worker") && names.iter().any(|n| n == "Cache"));
+    }
+
     use super::*;
     #[test] fn app_info_is_plain_and_small() {
         let long = "x".repeat(900);
