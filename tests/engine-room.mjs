@@ -60,7 +60,7 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
       if (/github\.io/.test(body.url)) return json(200, { name: 'Pages one', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
       if (/fka-voxpulse/.test(body.url)) return json(200, { name: 'VoxPulse', tagline: 'Elections', colour: '#0f766e', icon_url: null, open_url: 'https://fka-voxpulse.netlify.app/', version_source: 'none', version_url: null, github_repo: null, version: null, notes: [], found: ['page'] });
       if (/noversion/.test(body.url)) return json(200, { name: 'NoVersion', tagline: 'A plain site', colour: '#aa3355', icon_url: null, open_url: body.url, version_source: 'none', version_url: null, github_repo: null, version: null, notes: [], found: ['page'] });
-      return json(200, { name: 'NewApp', tagline: 'Track fees for every pupil', colour: '#0f766e', icon_url: null, open_url: 'https://newapp.example.org/', version_source: 'file', version_url: 'https://newapp.example.org/assets/version.json', github_repo: null, version: '1.3.0', notes: [], found: ['page', 'manifest', 'colour', 'version'] });
+      return json(200, { name: 'NewApp', tagline: 'Track fees for every pupil', description: 'Track fees for every pupil. Prints receipts too.', category: 'business', colour: '#0f766e', icon_url: 'https://ffasante.netlify.app/assets/img/timemaster-icon.png', open_url: 'https://newapp.example.org/', version_source: 'file', version_url: 'https://newapp.example.org/assets/version.json', github_repo: null, version: '1.3.0', notes: [], found: ['page', 'manifest', 'colour', 'version'] });
     }
     const m = /^\/rest\/v1\/rpc\/(\w+)$/.exec(u.pathname);
     if (!m) return json(404, {});
@@ -218,6 +218,8 @@ console.log('Engine Room');
   ok(/NewApp/.test(await page.textContent('.preview')) && /Track fees/.test(await page.textContent('.preview')) && /1\.3\.0/.test(await page.textContent('.preview')), 'the card is shown as the launcher will show it');
   ok((await page.locator('main form input:visible, main form select:visible, main form textarea:visible').count()) === 3, 'with three things to check, and the rest under More details');
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-add.png', fullPage: true });
+  await page.waitForFunction(() => document.querySelector('.preview .ico img')?.naturalWidth > 0);
+  ok(!(await page.$('#noIcon')) && await page.evaluate(() => document.querySelector('[data-k=description]').value) === 'Track fees for every pupil. Prints receipts too.' && await page.inputValue('[data-k=category]') === 'business', 'its own icon, description and kind are filled in too');
   await page.fill('#appName', 'NewApp Fees');
   ok(/NewApp Fees/.test(await page.textContent('.preview')) && /Add NewApp Fees/.test(await page.textContent('form button[type=submit]')), 'the card and the button follow what you type');
   await page.fill('#appName', 'NewApp');
@@ -257,6 +259,7 @@ console.log('Engine Room');
   await page.waitForSelector('.preview');
   ok(/offline-app/.test(await page.evaluate(() => document.querySelector('[data-k=github_repo]').value)), 'and the project is still remembered');
   ok(/opens fine from the launcher/.test(await page.textContent('main')) && !/assets\/version\.json/.test(await page.evaluate(() => document.querySelector('main').innerText)), 'an app with no version file is told so calmly, and the request for its Claude stays folded away');
+  ok(/No icon was found/.test(await page.textContent('#noIcon')), 'an app with no icon anywhere says so');
   await page.click('text=How to show its updates');
   ok(/assets\/version\.json/.test(await page.textContent('.ask')), 'one tap shows the request to copy');
 

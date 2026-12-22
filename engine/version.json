@@ -5,7 +5,7 @@
     {
       "version": "1.1.0",
       "items": [
-        "Add an app by choosing one of your GitHub projects: its address, name, icon and version are found for you.",
+        "Add an app by choosing one of your GitHub projects: its address, name, icon, description and version are found for you.",
         "A banner drops from the top when a new version of the Engine Room is ready, with Refresh.",
         "A copy of everything is made by itself every Sunday, and one button in System check saves it to your computer."
       ]

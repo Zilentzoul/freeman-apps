@@ -565,7 +565,8 @@
       el('details', {}, el('summary', { text: 'How to show its updates' }),
         el('div', { class: 'ask' }, el('p', { text: 'Send this to the Claude that built it:' }), el('p', { class: 'req', text: ASK }),
           el('button', { class: 'btn sm', type: 'button', text: 'Copy the request', 'data-keep': '1', onclick: async (e) => { const b = e.currentTarget; try { await navigator.clipboard.writeText(ASK); b.textContent = 'Copied'; } catch { toast('Select the text and copy it.', true); } } }))));
-    const form = el('form', { class: 'panel', novalidate: true }, card,
+    const noIcon = editing || d.icon_url ? null : el('p', { class: 'note', id: 'noIcon', text: 'No icon was found on its site, so its card shows a letter. You can give one under More details.' });
+    const form = el('form', { class: 'panel', novalidate: true }, card, noIcon,
       field('name', 'Name', text('name', { id: 'appName', maxlength: 40 })),
       field('tagline', 'Short line', text('tagline', { maxlength: 90 }), 'Shown under the name.'),
       field('category', 'Kind of app', pick(d.category || 'school', ['school', 'School'], ['business', 'Business'], ['tools', 'Tools'])),
@@ -576,6 +577,7 @@
       const now = { name: f.name.value.trim(), colour: colour.value, icon_url: f.icon_url.value.trim() };
       card.replaceChildren(iconOf(now), el('div', { class: 'meta' }, el('b', { text: now.name || 'Name' }), el('span', { text: f.tagline.value.trim() || 'Its short line' }),
         el('small', { text: [d.version ? `Version ${d.version}` : null, hostOf(f.open_url.value)].filter(Boolean).join(', ') })));
+      noIcon?.classList.toggle('hide', !!now.icon_url);
       save.textContent = editing ? 'Save changes' : `Add ${now.name || 'the app'}`;
       f.version_url.closest('label').classList.toggle('hide', f.version_source.value !== 'file');
     };
