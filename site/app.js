@@ -140,7 +140,7 @@
     for (const s of [5, 4, 3, 2, 1]) row.append(el('input', { type: 'radio', name: 'stars', id: `star${s}`, value: s, class: 'sr', checked: was0?.stars === s }), el('label', { for: `star${s}`, title: `${s} star${s === 1 ? '' : 's'}` }, el('span', { 'aria-hidden': 'true', text: '★' }), el('span', { class: 'sr', text: `${s} star${s === 1 ? '' : 's'}` })));
     const send = el('button', { class: 'btn gold', id: 'rateSend', type: 'submit', text: mineWas ? 'Change your rating' : 'Send your rating' });
     const other = el('button', { class: 'btn ghost' + (mineWas || store.get('lx-name', '') ? '' : ' hide'), type: 'button', text: 'Someone else is rating', onclick: () => {
-      for (const k of ['lx-device', 'lx-rated', 'lx-name']) { try { localStorage.removeItem(k); } catch { /* fine */ } } me.id = ''; delete drafts[a.id];
+      for (const k of ['lx-device', 'lx-rated', 'lx-name']) { try { localStorage.removeItem(k); } catch { /* fine */ } } me.id = ''; for (const k of Object.keys(drafts)) delete drafts[k];
       form.reset(); for (const i of form.querySelectorAll('input[name=stars]')) i.checked = false; text.value = name.value = ''; rs.textContent = ''; other.classList.add('hide');
       send.textContent = 'Send your rating'; form.querySelector('h3').textContent = `Rate ${a.name}`; } });
     const form = el('form', { id: 'rate', novalidate: true }, el('h3', { text: mineWas ? 'Change your rating' : `Rate ${a.name}` }), pick,

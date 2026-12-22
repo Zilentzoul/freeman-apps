@@ -129,6 +129,10 @@ for (const [dev, want, not] of [['ios', /Safari.*Add to Home Screen/s, /Download
   await page.waitForSelector('#app[open]'); ok(await page.inputValue('#rateText') === 'Half a thought' && await page.isChecked('#star3'), 'a tap outside never loses what was typed');
   await page.click('#rateSend'); await page.waitForFunction(() => /Thank you/.test(document.querySelector('#rateSay').textContent));
   await page.click('text=Someone else is rating'); ok(await page.inputValue('#rateText') === '' && await page.inputValue('#rateName') === '' && !(await page.isChecked('#star3')), 'on a shared computer the next person starts afresh');
+  await page.keyboard.press('Escape'); await page.click(card('plain') + ' .more'); await page.waitForSelector('#app[open]'); await page.fill('#rateText', 'Private words'); await page.fill('#rateName', 'Yaw');
+  await page.click('label[for=star2]'); await page.click('#rateSend'); await page.waitForFunction(() => /Thank you/.test(document.querySelector('#rateSay').textContent)); await page.fill('#rateText', 'More private words');
+  await page.keyboard.press('Escape'); await page.click(card('timemaster') + ' .more'); await page.waitForSelector('#app[open]'); await page.click('text=Someone else is rating');
+  await page.keyboard.press('Escape'); await page.click(card('plain') + ' .more'); await page.waitForSelector('#app[open]'); ok(await page.inputValue('#rateText') === '' && await page.inputValue('#rateName') === '', 'under every app, not only this one');
   await page.click('#app .add'); await page.waitForSelector('#steps[open]'); await page.goBack(); await page.waitForTimeout(300);
   ok(!(await page.$('dialog[open]')), 'Back closes the steps with the app they belong to'); await ctx.close(); }
 { const db = { apps: [] }; const { ctx, page } = await open('android', { db }); ok(/No apps/.test(await page.textContent('.empty')), 'an empty list says so'); await ctx.close(); }
