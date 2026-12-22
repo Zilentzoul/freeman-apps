@@ -166,3 +166,80 @@ $$;
 revoke all on function public.lx_catalog() from public;
 grant execute on function public.lx_catalog() to anon, authenticated;
 grant execute on function public.lx_version() to anon, authenticated;
+
+-- ─────────────────────────── Rating and reviews ───────────────────────────
+
+-- A one-way fingerprint: devices and addresses are never stored as they are.
+create or replace function public.lx_hash(p text) returns text
+language sql immutable set search_path = public as $$ select encode(extensions.digest(coalesce(p, '') || 'lx', 'sha256'), 'hex') $$;
+
+-- The caller's address: the first entry Supabase's gateway puts in x-forwarded-for.
+create or replace function public.lx_caller_ip() returns text
+language sql stable set search_path = public as $$
+  select btrim(split_part(coalesce(nullif(current_setting('request.headers', true), '')::json->>'x-forwarded-for', ''), ',', 1))
+$$;
+
+-- Rate an app from a launcher. The stars count at once; a review waits for LetxCode to read it. One rating per
+-- device per app (rating again changes it), at most 3 changes a day per device, and 20 ratings an hour per address.
+create or replace function public.lx_rate(p_app text, p_device uuid, p_stars int, p_review text default '', p_name text default '')
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_dev text; v_ip text; v_review text; v_name text; r lx_ratings; v_status text; v_avg numeric; v_n int;
+begin
+  if p_device is null then raise exception 'BAD_INPUT: This device could not be recognised. Try again.'; end if;
+  if p_stars is null or p_stars not between 1 and 5 then raise exception 'BAD_STARS: Choose from 1 to 5 stars.'; end if;
+  if not exists (select 1 from lx_apps where id = p_app and listed and removed_at is null) then
+    raise exception 'NO_APP: That app is not in the list.';
+  end if;
+  v_review := lx_clean(p_review, 100000);
+  if length(v_review) > 600 then raise exception 'TOO_LONG: Keep the review to 600 characters.'; end if;
+  v_name := lx_clean(p_name, 40);
+  v_dev := lx_hash(p_device::text);
+  v_ip := lx_hash(lx_caller_ip());
+
+  delete from lx_rate_log where at < now() - interval '1 day';
+  if (select count(*) from lx_rate_log where ip_hash = v_ip and at > now() - interval '1 hour') >= 20 then
+    raise exception 'TOO_MANY: Too many ratings from this connection. Try again in an hour.';
+  end if;
+
+  select * into r from lx_ratings where app_id = p_app and device_hash = v_dev for update;
+  if found then
+    if r.changes_day = current_date and r.changes >= 3 then
+      raise exception 'TOO_MANY: You have changed this rating 3 times today. Try again tomorrow.';
+    end if;
+    -- new text is read first; the same text keeps where it was (a hidden review stays hidden)
+    v_status := case when v_review = '' then 'published' when v_review = r.review then r.status else 'pending' end;
+    update lx_ratings set stars = p_stars, review = v_review, name = v_name, status = v_status, ip_hash = v_ip,
+      changes = case when changes_day = current_date then changes + 1 else 1 end, changes_day = current_date,
+      updated_at = now()
+    where id = r.id;
+  else
+    v_status := case when v_review = '' then 'published' else 'pending' end;
+    begin
+      insert into lx_ratings (app_id, device_hash, stars, review, name, status, ip_hash)
+      values (p_app, v_dev, p_stars, v_review, v_name, v_status, v_ip);
+    exception when unique_violation then   -- the same device sent twice at once: the first one counts
+      raise exception 'BUSY: That rating was just sent. Try again in a moment.';
+    end;
+  end if;
+  insert into lx_rate_log (ip_hash) values (v_ip);
+
+  select round(avg(stars)::numeric, 1), count(*) into v_avg, v_n from lx_ratings where app_id = p_app and status <> 'hidden';
+  return jsonb_build_object('stars_avg', v_avg, 'stars_n', v_n,
+                            'review_status', case when v_review = '' then 'none' else v_status end);
+end $$;
+
+-- Published reviews of one app, 10 at a time, newest first. Never the device, the address or waiting text.
+create or replace function public.lx_reviews(p_app text, p_page int default 0) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('stars', stars, 'review', review,
+           'name', coalesce(nullif(name, ''), 'Someone'), 'at', updated_at) order by updated_at desc, id desc), '[]'::jsonb)
+  from (select * from lx_ratings
+        where app_id = p_app and status = 'published' and review <> ''
+          and exists (select 1 from lx_apps a where a.id = p_app and a.listed and a.removed_at is null)
+        order by updated_at desc, id desc
+        limit 10 offset 10 * least(greatest(coalesce(p_page, 0), 0), 1000)) x
+$$;
+
+revoke all on function public.lx_rate(text, uuid, int, text, text), public.lx_reviews(text, int) from public;
+grant execute on function public.lx_rate(text, uuid, int, text, text), public.lx_reviews(text, int) to anon, authenticated;

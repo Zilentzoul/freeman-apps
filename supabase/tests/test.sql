@@ -67,3 +67,35 @@ select t_ok((select (a->>'last_ok_at') is not null from jsonb_array_elements(lx_
 select t_ok(lx_catalog()->'removed' = '["oldapp"]'::jsonb, 'an app taken off the list is named in removed; a draft never listed is not');
 select t_ok(not (lx_catalog()::text like '%device%' or lx_catalog()::text like '%ip_hash%'), 'the catalog never carries devices or IPs');
 reset role;
+
+\echo '── 3: rating and reviews'
+select t_as('anon', '41.66.1.1');
+select t_err($$select lx_rate('timemaster', gen_random_uuid(), 0)$$, 'BAD_STARS', 'no stars is refused');
+select t_err($$select lx_rate('timemaster', gen_random_uuid(), 6)$$, 'BAD_STARS', 'six stars is refused');
+select t_err($$select lx_rate('oldapp', gen_random_uuid(), 5)$$, 'NO_APP', 'an app taken off the list cannot be rated');
+select t_err($$select lx_rate('draft-app', gen_random_uuid(), 5)$$, 'NO_APP', 'nor one never listed');
+select t_err($$select lx_rate('nope', gen_random_uuid(), 5)$$, 'NO_APP', 'nor one that does not exist');
+select t_err($$select lx_rate('voxpulse', gen_random_uuid(), 5, repeat('a', 601))$$, 'TOO_LONG', 'a review over 600 characters is refused');
+select t_err($$select lx_rate('voxpulse', null, 5)$$, 'BAD_INPUT', 'a rating with no device is refused');
+select t_ok((lx_rate('voxpulse', '11111111-1111-4111-8111-111111111111', 4)->>'stars_n')::int = 1, 'stars count at once');
+select t_ok((lx_rate('voxpulse', '11111111-1111-4111-8111-111111111111', 5, E'Great for our <script>x</script> election\u202e', 'Ama')->>'review_status') = 'pending', 'the same device rating again with a review: the review waits for LetxCode');
+select t_ok((select (a->>'stars_n')::int = 1 and (a->>'stars_avg')::numeric = 5 from jsonb_array_elements(lx_catalog()->'apps') a where a->>'id' = 'voxpulse'), 'the second rating changed the first (still 1 rating, now 5 stars)');
+select t_ok(lx_reviews('voxpulse') = '[]'::jsonb, 'a pending review is not shown');
+reset role;
+select t_ok((select review = 'Great for our <script>x</script> election' and name = 'Ama' and device_hash <> '11111111-1111-4111-8111-111111111111' and ip_hash <> '' and ip_hash <> '41.66.1.1' from lx_ratings where app_id = 'voxpulse'), 'the text is kept as typed, cleaned of marks (escaping is the page''s job); device and IP are stored only hashed');
+update lx_ratings set status = 'published' where app_id = 'voxpulse';
+select t_as('anon', '41.66.1.1');
+select t_ok((select r->>'review' = 'Great for our <script>x</script> election' and r->>'name' = 'Ama' and (r->>'stars')::int = 5 and not (r ? 'device_hash') and not (r ? 'ip_hash') from jsonb_array_elements(lx_reviews('voxpulse')) r), 'once published it is shown, with no device or IP');
+select t_ok((lx_rate('voxpulse', '11111111-1111-4111-8111-111111111111', 5, 'Great for our election')->>'review_status') = 'pending', 'editing a published review sends it back to waiting');
+select t_ok((lx_rate('voxpulse', '11111111-1111-4111-8111-111111111111', 4, 'Great for our election')->>'review_status') = 'pending', 'a third change in a day is allowed (same text stays where it was)');
+select t_err($$select lx_rate('voxpulse', '11111111-1111-4111-8111-111111111111', 3)$$, 'TOO_MANY', 'a fourth change in a day from one device is refused');
+select t_ok((lx_rate('timemaster', gen_random_uuid(), 5, '', '')->>'review_status') = 'none', 'stars with no review have nothing waiting');
+reset role;
+insert into lx_rate_log (ip_hash, at) select encode(extensions.digest('41.66.9.9' || 'lx', 'sha256'), 'hex'), now() from generate_series(1, 20);
+insert into lx_rate_log (ip_hash, at) values ('old', now() - interval '2 days');
+select t_as('anon', '41.66.9.9, 10.0.0.1');
+select t_err($$select lx_rate('timemaster', gen_random_uuid(), 4)$$, 'TOO_MANY', 'the 21st rating within an hour from one address is refused (first address in the forwarded list)');
+select t_as('anon', '41.66.9.10');
+select t_ok((lx_rate('timemaster', gen_random_uuid(), 4)->>'stars_n')::int > 0, 'another address can still rate');
+reset role;
+select t_ok(not exists (select 1 from lx_rate_log where ip_hash = 'old'), 'rating clears the log older than a day');
