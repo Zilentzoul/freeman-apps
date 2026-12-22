@@ -104,21 +104,33 @@
   ['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => { if (session) touch(); }, { passive: true }));
   setInterval(() => { if (session && Date.now() - lastUse > IDLE_MIN * 60000) signOut(`Signed out after ${IDLE_MIN} minutes away.`); }, 30000);
 
+  // The sign-in: on a wide screen, what is in LetxCode Apps right now (the public catalog, read with the public key)
+  // beside the form; on a phone, the form first and the list under it.
   function showSignIn(msg = '') {
+    document.body.classList.add('out');
     $('#nav').classList.add('hide'); $('#signout').classList.add('hide'); $('#who').textContent = '';
     const err = el('p', { class: 'err', role: 'alert', text: msg });
-    const email = el('input', { type: 'email', id: 'email', autocomplete: 'username', required: true });
+    const email = el('input', { type: 'email', id: 'email', autocomplete: 'username', required: true, spellcheck: 'false', autocapitalize: 'off' });
     const pass = el('input', { type: 'password', id: 'password', autocomplete: 'current-password', required: true });
-    const go = el('button', { class: 'btn gold', type: 'submit', text: 'Sign in' });
-    const form = el('form', { class: 'signin', novalidate: true },
-      el('h1', { text: 'Engine Room' }),
-      el('p', { text: 'Add and look after the apps in LetxCode Apps. For LetxCode\u2019s owner only.' }),
-      el('label', { class: 'f' }, el('span', { text: 'Email' }), email),
-      el('label', { class: 'f' }, el('span', { text: 'Password' }), pass),
-      go, err);
+    const caps = el('small', { class: 'caps hide', id: 'caps', text: 'Caps Lock is on.' });
+    const reveal = el('button', { class: 'reveal', type: 'button', text: 'Show', 'aria-label': 'Show the password', 'aria-pressed': 'false', 'aria-controls': 'password' });
+    reveal.addEventListener('click', () => {
+      const on = pass.type === 'password'; pass.type = on ? 'text' : 'password';
+      reveal.textContent = on ? 'Hide' : 'Show'; reveal.setAttribute('aria-pressed', String(on));
+      reveal.setAttribute('aria-label', on ? 'Hide the password' : 'Show the password'); pass.focus();
+    });
+    pass.addEventListener('keyup', (e) => caps.classList.toggle('hide', !e.getModifierState?.('CapsLock')));
+    const go = el('button', { class: 'btn gold block', type: 'submit', text: 'Sign in' });
+    const form = el('form', { class: 'signin', novalidate: true, 'aria-labelledby': 'siTitle' },
+      el('h2', { id: 'siTitle', text: 'Sign in' }),
+      el('p', { class: 'lede', text: 'Use the LetxCode owner account. Other accounts are signed out straight away.' }),
+      el('label', { class: 'f', for: 'email' }, el('span', { text: 'Email' })), email,
+      el('div', { class: 'f pw' }, el('label', { for: 'password', text: 'Password' }), el('div', { class: 'pwbox' }, pass, reveal), caps),
+      go, err,
+      el('p', { class: 'fine', text: `For your safety, the Engine Room signs you out after ${IDLE_MIN} minutes without a tap or key, even if this page stays open.` }));
     form.addEventListener('submit', async (e) => {
       e.preventDefault(); err.textContent = '';
-      if (!email.value.trim() || !pass.value) { err.textContent = 'Type your email and password.'; return; }
+      if (!email.value.trim() || !pass.value) { err.textContent = 'Type your email and password.'; (email.value.trim() ? pass : email).focus(); return; }
       await busy(go, async () => {
         go.textContent = 'Signing in…';
         const { data, error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
@@ -130,10 +142,35 @@
         pass.value = ''; enter();
       });
     });
-    put(form); email.focus();
+
+    const live = el('ul', { class: 'live', 'aria-busy': 'true' });
+    const liveNote = el('p', { class: 'live-note', text: 'Reading the list…' });
+    const side = el('section', { class: 'side', 'aria-labelledby': 'sideTitle' },
+      el('div', { class: 'lockup' }, el('img', { src: '../icon.png', alt: '', width: 36, height: 36 }),
+        el('div', {}, el('b', { text: 'LetxCode' }), el('span', { text: 'Engine Room' }))),
+      el('div', { class: 'pitch' },
+        el('h1', { id: 'sideTitle', text: 'Everything in LetxCode Apps, looked after from one place.' }),
+        el('p', { text: 'Add and order apps, see each one\u2019s version as it is checked every hour, answer reviews, and keep an eye on the database behind it all.' })),
+      el('div', { class: 'board' }, el('h2', { text: 'In the launcher now' }), live, liveNote));
+    put(el('div', { class: 'gate' }, el('div', { class: 'formside' }, el('div', { class: 'lockup' }, el('img', { src: '../icon.png', alt: '', width: 32, height: 32 }), el('div', {}, el('b', { text: 'LetxCode' }), el('span', { text: 'Engine Room' }))), form), side));
+    email.focus();
+
+    sb.rpc('lx_catalog').then(({ data, error }) => {
+      live.removeAttribute('aria-busy');
+      const apps = !error && Array.isArray(data?.apps) ? data.apps : null;
+      if (!apps) { liveNote.textContent = 'The list could not be read just now. Signing in still works.'; return; }
+      if (!apps.length) { liveNote.textContent = 'No apps are shown in the launcher yet.'; return; }
+      liveNote.textContent = `${apps.length} app${apps.length === 1 ? '' : 's'} offered to everyone with the launcher.`;
+      live.replaceChildren(...apps.slice(0, 8).map((a) => el('li', { style: { '--c': /^#[0-9a-f]{6}$/i.test(a.colour || '') ? a.colour : '#3b4fd8' } },
+        el('span', { class: 'mark', 'aria-hidden': 'true', text: String(a.name || '?').trim().charAt(0).toUpperCase() }),
+        el('span', { class: 'nm' }, el('b', { text: a.name || a.id }), el('small', { text: a.tagline || '' })),
+        el('span', { class: 'vr' }, el('b', { text: a.version ? `Version ${a.version}` : 'No version yet' }),
+          el('small', { text: a.last_ok_at ? `Checked ${ago(a.last_ok_at)}` : 'Not checked yet' })))));
+    }).catch(() => { live.removeAttribute('aria-busy'); liveNote.textContent = 'The list could not be read just now. Signing in still works.'; });
   }
 
   function enter() {
+    document.body.classList.remove('out');
     $('#nav').classList.remove('hide'); $('#signout').classList.remove('hide');
     $('#who').textContent = session?.user?.email || '';
     try { localStorage.setItem(LAST, String(Date.now())); } catch { /* fine */ }

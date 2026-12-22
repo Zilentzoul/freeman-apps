@@ -57,6 +57,7 @@ async function wire(page, db, { owner = true } = {}) {
     const m = /^\/rest\/v1\/rpc\/(\w+)$/.exec(u.pathname);
     if (!m) return json(404, {});
     const fn = m[1]; db.calls.push(fn + ':' + JSON.stringify(body)); const now = new Date().toISOString();
+    if (fn === 'lx_catalog') return json(200, { apps: db.apps.filter((a) => a.listed && !a.removed_at).map((a) => ({ id: a.id, name: a.name, tagline: a.tagline, colour: a.colour, version: a.version, last_ok_at: now })), removed: [], checked_at: now });
     if (fn === 'lx_is_owner') return json(200, owner);
     if (!owner) return json(400, { code: 'P0001', message: 'NOT_OWNER: Only LetxCode\u2019s owner can do that. Sign in again.' });
     switch (fn) {
@@ -269,7 +270,38 @@ console.log('Engine Room');
   const robots = await readFile(join(DIST, 'robots.txt'), 'utf8');
   ok(!/engine/.test(robots), 'robots.txt does not point at the Engine Room (its pages say noindex themselves)');
 }
-for (const w of [320, 390, 768, 1280]) { // every width: nothing past the edge, nothing too small to tap
+for (const w of [320, 390, 768, 1024, 1440, 1920]) { // the sign-in at every width
+  const { ctx, page } = await open(w);
+  await page.waitForSelector('form.signin');
+  await page.waitForFunction(() => document.querySelectorAll('.live li').length > 0);
+  await page.waitForTimeout(150);
+  if (process.env.SHOTS && [390, 1440, 1920].includes(w)) await page.screenshot({ path: `${process.env.SHOTS}/er-signin-${w}.png`, fullPage: true });
+  const r = await page.evaluate(() => {
+    const W = document.documentElement.clientWidth; const out = []; const small = [];
+    for (const e of document.querySelectorAll('main *')) {
+      const b = e.getBoundingClientRect(); if (!b.width) continue;
+      if (b.right > W + 1) out.push(e.tagName + '.' + e.className);
+      if (e.matches('button, input') && (b.height < 24 || b.width < 24)) small.push(e.tagName);
+    }
+    const f = document.querySelector('form.signin').getBoundingClientRect(), s = document.querySelector('.side').getBoundingClientRect();
+    return { scroll: document.documentElement.scrollWidth > W + 1, out: out.slice(0, 3), small, side: W >= 1000 ? s.right <= f.left + 1 && s.height >= innerHeight - 2 : f.bottom <= s.top + 1, header: getComputedStyle(document.querySelector('.top')).display };
+  });
+  ok(!r.scroll && !r.out.length && !r.small.length, `${w}px sign-in: nothing past the edge, nothing too small to tap`, JSON.stringify(r));
+  ok(r.side && r.header === 'none', `${w}px sign-in: ${w >= 1000 ? 'the apps in the launcher fill the left of the screen, the form the right' : 'the form comes first, the apps below'}`, JSON.stringify(r));
+  const txt = await page.textContent('main');
+  ok(/Version 2\.11\.2/.test(txt) && txt.includes(XSS) && !(await page.evaluate(() => window.__pwned)), `${w}px sign-in: the launcher's apps are listed, as text`);
+  await ctx.close();
+}
+{ // Show and Hide the password
+  const { ctx, page } = await open();
+  await page.fill('#password', 'secret-words');
+  await page.click('.reveal');
+  ok(await page.getAttribute('#password', 'type') === 'text' && await page.getAttribute('.reveal', 'aria-pressed') === 'true', 'Show reveals the password');
+  await page.click('.reveal');
+  ok(await page.getAttribute('#password', 'type') === 'password', 'and Hide hides it again');
+  await ctx.close();
+}
+for (const w of [320, 390, 768, 1280, 1920]) { // every width: nothing past the edge, nothing too small to tap
   const { ctx, page } = await open(w);
   await signIn(page);
   await page.waitForSelector('.apps .app');
@@ -277,6 +309,7 @@ for (const w of [320, 390, 768, 1280]) { // every width: nothing past the edge, 
     await page.click(`#nav button[data-view=${v}]`);
     await page.waitForSelector('main h1');
     await page.waitForTimeout(150);
+    if (process.env.SHOTS && (w === 390 || w === 1920) && v === 'apps') await page.screenshot({ path: `${process.env.SHOTS}/er-apps-${w}.png`, fullPage: true });
     if (process.env.SHOTS && w === 390 && v === 'apps') await page.screenshot({ path: process.env.SHOTS + '/er-phone.png', fullPage: true });
     const r = await page.evaluate(() => {
       const W = document.documentElement.clientWidth; const out = []; const small = [];
