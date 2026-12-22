@@ -43,6 +43,9 @@ The app list, versions, ratings and reviews, and the Engine Room's owner actions
 
 ## Felix's steps
 
+Steps 1 to 3 were done on 22 December 2026: sign-ups are off, the owner is **ffgenschool@gmail.com**, and a live check showed that this sign-in is the owner while a token that only names the email is not.
+
+
 1. **Turn off sign-ups:** Supabase → LetxCode → Authentication → Sign In / Providers → turn off **Allow new users to sign up** → Save. Nobody can then make an account but you. A stranger's account could do nothing anyway, since only emails on the owners list are owners.
 2. **Add yourself:** Authentication → Users → **Add user** → **Create new user**. Type your email and a password of your own, tick **Auto Confirm User**, then press **Create user**.
 3. **Tell Claude the email.** Claude adds it to `lx_owners` and checks that your sign-in is an owner.
