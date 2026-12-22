@@ -83,7 +83,7 @@ function showNotes(a) {
   const box = $('#n-text'); box.replaceChildren();
   for (const n of (list.length ? list : i.notes.slice(0, 1))) box.append(el('h3', {}, `Version ${n.version}`), el('ul', {}, ...n.items.map(t => el('li', {}, t))));
   if (!i.notes.length) box.append(el('p', {}, 'No notes were published with this version.'));
-  $('#n-kick').textContent = "WHAT'S NEW";
+  $('#n-kick').textContent = 'What\u2019s new';
   $('#n-title').textContent = from && newer(i.version, from) ? `${a.name} ${from} → ${i.version}` : `${a.name} ${i.version}`;
   // 1.5.0: an installed app that is behind is updated from here; reading the notes no longer counts as having it
   const up = !!installed[a.id] && isNew(a), go = $('#n-go'); go.textContent = up ? `Update ${a.name} to ${i.version}` : `Open ${a.name}`; go.classList.remove('hide');
@@ -150,18 +150,18 @@ function paintInfo(a, c = cardOf(a.id)) {
   const nw = isNew(a);
   c.classList.toggle('newer', nw);
   v.replaceChildren();
-  if (i) { if (nw) v.append(el('span', {}, `v${seen[a.id]} `), el('b', { class: 'up' }, `→ v${i.version}`)); else v.append(el('b', {}, `v${i.version}`)); }
+  if (i) { v.append(el('b', {}, `Version ${nw ? seen[a.id] : i.version}`)); }
   else v.textContent = 'Live web app';
   // 1.5.0: installed and behind: the main button says Update (and does it); Open stays in the … menu
   const pb = c.querySelector('.acts .primary');
   if (pb && isIn) { pb.textContent = nw ? `Update to ${i.version}` : 'Open'; pb.classList.toggle('update', nw);
     pb.setAttribute('aria-label', nw ? `Update ${a.name} to ${i.version} and open it` : `Open ${a.name}`); }
   chip.className = 'chip' + (nw ? ' new' : isIn ? ' on' : '');
-  chip.textContent = nw ? `New version ${seen[a.id]} → ${i.version}` : isIn ? 'Installed' : 'Not installed';
+  chip.textContent = nw ? 'Update ready' : isIn ? 'Installed' : 'Not installed';
   desc.replaceChildren();
   if (i) {
     if (i.built) desc.append(`Last updated: ${day(i.built)}. `);
-    if (i.notes.length) desc.append(el('button', { class: 'mono-link', type: 'button', onclick: () => showNotes(a) }, nw ? "What's new" : 'Release notes'));
+    if (i.notes.length) desc.append(el('button', { class: 'mono-link', type: 'button', onclick: () => showNotes(a) }, nw ? 'What\u2019s new' : 'Release notes'));
   } else desc.append('Always the newest version: it opens the live website.');
 }
 
@@ -234,7 +234,7 @@ async function checkUpdate() {
     go.onclick = run;
     $('#update-new').onclick = () => {
       if (updating) return;
-      $('#n-kick').textContent = 'LETXCODE APPS'; $('#n-title').textContent = `What's new in ${rel.version}`;
+      $('#n-kick').textContent = 'LetxCode Apps'; $('#n-title').textContent = `What's new in ${rel.version}`;
       $('#n-text').textContent = rel.notes || '';
       const n = $('#n-go'); n.textContent = 'Update and restart'; n.classList.remove('hide'); n.onclick = run;
       $('#news').showModal();

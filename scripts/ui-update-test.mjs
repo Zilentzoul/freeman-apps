@@ -16,7 +16,7 @@ await p.addInitScript(() => {
     { id: 'voxpulse', name: 'VoxPulse', tagline: 'Online school elections, counted live and never traced.', colour: '#0f766e', icon: 'icons/voxpulse.png', open: 'https://fka-voxpulse.netlify.app', version_url: 'https://fka-voxpulse.netlify.app/assets/version.json' }] };
   window.__TAURI__ = { core: { invoke: async (cmd, args) => { window.__calls.push(cmd + ':' + JSON.stringify(args || {}));
     if (cmd === 'catalog') return { catalog: cat, source: 'online' };
-    if (cmd === 'state') return { installed: { timemaster: { name: 'TimeMaster' }, voxpulse: { name: 'VoxPulse' } }, version: '1.5.0' };
+    if (cmd === 'state') return { installed: { timemaster: { name: 'TimeMaster' }, voxpulse: { name: 'VoxPulse' } }, version: '1.5.1' };
     if (cmd === 'app_info') return /tmaster/.test(args.url) ? { version: '2.11.1', built: '2026-12-21', notes: [{ version: '2.11.1', items: ['Control Room: every button works again after choosing a light or dark look.'] }] } : { version: '1.21.2', built: '2026-12-21', notes: [] };
     if (cmd === 'check_update') return null; if (cmd === 'app_version') return null;
     return null; } } };
@@ -25,6 +25,7 @@ await p.goto('http://localhost:8141/'); await p.waitForTimeout(1500);
 const btns = await p.$$eval('.card .acts .primary', b => b.map(x => x.textContent + ' | ' + x.getAttribute('aria-label') + ' | ' + x.className));
 let bad = 0; const ok = (n, c, x = '') => { console.log(`${c ? 'PASS' : 'FAIL'}  ${n}${x ? ' — ' + x : ''}`); if (!c) bad++; };
 ok('an installed app with a new version says Update to 2.11.1', /^Update to 2\.11\.1 \| Update TimeMaster to 2\.11\.1 and open it \|.*update/.test(btns[0]), btns[0]);
+ok('its card shows the version it has, and says Update ready once', /Version 2\.10\.0/.test(await p.textContent('.card .strip')) && (await p.textContent('.card .chip')) === 'Update ready');
 ok('an app that is up to date says Open', /^Open \| Open VoxPulse/.test(btns[1]), btns[1]);
 await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/lx-update-cards.png' });
 await p.click('.card[data-id="timemaster"] .acts .primary'); await p.waitForTimeout(800);

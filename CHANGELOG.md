@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.5.1] - 2026-12-22
+- A calmer window. Labels and buttons are written in ordinary letters in the apps' own typeface; before, nearly every one was in small spaced-out capitals.
+- Each card says a thing once: its version at the top, **Update ready** when there is a newer one, and the new version on the button. The coloured line on the card's edge is gone, as the app's icon already carries its colour.
+- A look audit (`scripts/look-audit.mjs`) now fails a release that brings these back, for the launcher, the LetxCode Apps page and the Engine Room.
+
 ## [1.5.0] - 2026-12-21
 - **Update** for installed apps. When an installed app has a new version, its card's main button says **Update to 2.11.1** (in gold) instead of Open. Pressing it closes the app's window, clears the old copies of its pages and files that WebView2 keeps, and opens it again at the new version. You stay signed in: sign-ins, cookies and what the app keeps for you are never touched. **What's new** offers the same Update, and **Open TimeMaster without updating** stays in the card's … menu. An app's offline copies and any web notifications it had switched on are part of what is cleared, so an app that offers those may ask once again.
 - Reading **What's new** of an installed app no longer counts as having it: the Update button stays until the app is updated or opened.
