@@ -243,3 +243,170 @@ $$;
 
 revoke all on function public.lx_rate(text, uuid, int, text, text), public.lx_reviews(text, int) from public;
 grant execute on function public.lx_rate(text, uuid, int, text, text), public.lx_reviews(text, int) to anon, authenticated;
+
+-- ─────────────────────────── The Engine Room (owners only) ───────────────────────────
+
+-- An owner: signed in, with an email on the owners list that Supabase has confirmed.
+create or replace function public.lx_is_owner() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(auth.jwt()->>'role', '') = 'authenticated'
+     and exists (select 1 from lx_owners o join auth.users u on lower(u.email) = o.email
+                 where o.email = lower(coalesce(auth.jwt()->>'email', '')) and u.email_confirmed_at is not null)
+$$;
+
+create or replace function public.lx_need_owner() returns text
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not lx_is_owner() then raise exception 'NOT_OWNER: Only LetxCode''s owner can do that. Sign in again.'; end if;
+  return lower(auth.jwt()->>'email');
+end $$;
+
+create or replace function public.lx_log(p_who text, p_action text, p_app text, p_detail jsonb default '{}'::jsonb) returns void
+language sql security definer set search_path = public as $$
+  insert into lx_activity (who, action, app_id, detail) values (p_who, p_action, p_app, coalesce(p_detail, '{}'::jsonb))
+$$;
+
+-- Every app, with its current version, its last 5 checks, its stars and its waiting reviews.
+create or replace function public.lx_admin_apps() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform lx_need_owner();
+  return coalesce((
+    select jsonb_agg(to_jsonb(a) || jsonb_build_object(
+      'version', (select version from lx_versions v where v.app_id = a.id order by lx_vkey(v.version) desc limit 1),
+      'checks', coalesce((select jsonb_agg(jsonb_build_object('at', c.at, 'ok', c.ok, 'message', c.message) order by c.at desc)
+                          from (select * from lx_checks c where c.app_id = a.id order by at desc limit 5) c), '[]'::jsonb),
+      'stars_avg', (select round(avg(stars)::numeric, 1) from lx_ratings r where r.app_id = a.id and r.status <> 'hidden'),
+      'stars_n', (select count(*) from lx_ratings r where r.app_id = a.id and r.status <> 'hidden'),
+      'pending', (select count(*) from lx_ratings r where r.app_id = a.id and r.status = 'pending'))
+      order by a.removed_at nulls first, a.position, a.name)
+    from lx_apps a), '[]'::jsonb);
+end $$;
+
+-- Add or change an app. Whether it is shown is set when it is added, then by lx_set_listed.
+create or replace function public.lx_save_app(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_who text := lx_need_owner();
+  v_id text := coalesce(p->>'id', '');
+  v_name text := lx_clean(p->>'name', 40);
+  v_src text := coalesce(nullif(p->>'version_source', ''), 'none');
+  v_cat text := coalesce(nullif(p->>'category', ''), 'school');
+  v_col text := lower(coalesce(nullif(p->>'colour', ''), '#3b4fd8'));
+  u text; r lx_apps;
+begin
+  if v_id !~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$' then
+    raise exception 'BAD_ID: The link name uses small letters, numbers and dashes (3 to 40), like "timemaster".';
+  end if;
+  if v_name = '' then raise exception 'BAD_INPUT: The app needs a name.'; end if;
+  foreach u in array array[p->>'open_url', nullif(p->>'icon_url', ''), nullif(p->>'mirror_url', ''), nullif(p->>'version_url', '')] loop
+    if u is not null and not lx_https(u) then raise exception 'BAD_URL: Every address must start with https://.'; end if;
+  end loop;
+  if p->>'open_url' is null then raise exception 'BAD_URL: The app needs its address.'; end if;
+  if v_col !~ '^#[0-9a-f]{6}$' then raise exception 'BAD_INPUT: The colour is written like #3b4fd8.'; end if;
+  if v_cat not in ('school', 'business', 'tools') then raise exception 'BAD_INPUT: The category is School, Business or Tools.'; end if;
+  if v_src not in ('file', 'github', 'none') then raise exception 'BAD_INPUT: Updates come from a version file, GitHub, or nowhere.'; end if;
+  if v_src = 'file' and nullif(p->>'version_url', '') is null then raise exception 'BAD_INPUT: Give the version file''s address.'; end if;
+  if v_src = 'github' and coalesce(p->>'github_repo', '') !~ '^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$' then
+    raise exception 'BAD_INPUT: Give the GitHub project as owner/name.';
+  end if;
+
+  insert into lx_apps as a (id, name, tagline, description, category, colour, icon_url, open_url, mirror_url,
+                            version_source, version_url, github_repo, listed, position)
+  values (v_id, v_name, lx_clean(p->>'tagline', 90), lx_clean(p->>'description', 600), v_cat, v_col,
+          nullif(p->>'icon_url', ''), p->>'open_url', nullif(p->>'mirror_url', ''), v_src,
+          case when v_src = 'file' then p->>'version_url' end, case when v_src = 'github' then p->>'github_repo' end,
+          coalesce((p->>'listed')::boolean, false),
+          coalesce((select max(position) + 10 from lx_apps), 10))
+  on conflict (id) do update set name = excluded.name, tagline = excluded.tagline, description = excluded.description,
+    category = excluded.category, colour = excluded.colour, icon_url = excluded.icon_url, open_url = excluded.open_url,
+    mirror_url = excluded.mirror_url, version_source = excluded.version_source, version_url = excluded.version_url,
+    github_repo = excluded.github_repo
+  returning * into r;
+  perform lx_log(v_who, 'save_app', v_id, jsonb_build_object('name', v_name));
+  return to_jsonb(r);
+end $$;
+
+create or replace function public.lx_order_apps(p_ids text[]) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_who text := lx_need_owner();
+begin
+  if p_ids is null or cardinality(p_ids) > 500 then raise exception 'BAD_INPUT: Send the apps in their new order.'; end if;
+  update lx_apps a set position = 10 * o.n from unnest(p_ids) with ordinality o(id, n) where a.id = o.id;
+  perform lx_log(v_who, 'order_apps', null, jsonb_build_object('ids', to_jsonb(p_ids)));
+end $$;
+
+-- Show or hide an app. Showing it again also brings back an app that was removed.
+create or replace function public.lx_set_listed(p_app text, p_listed boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_who text := lx_need_owner();
+begin
+  update lx_apps set listed = coalesce(p_listed, false),
+    unlisted_at = case when coalesce(p_listed, false) then null else now() end,
+    removed_at = case when coalesce(p_listed, false) then null else removed_at end
+  where id = p_app;
+  if not found then raise exception 'NO_APP: That app is not in the list.'; end if;
+  perform lx_log(v_who, 'set_listed', p_app, jsonb_build_object('listed', coalesce(p_listed, false)));
+end $$;
+
+-- Remove an app: off the list for good, its rows kept so launchers can say "No longer offered by LetxCode".
+create or replace function public.lx_remove_app(p_app text) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_who text := lx_need_owner();
+begin
+  update lx_apps set removed_at = now(), unlisted_at = now(), listed = false where id = p_app;
+  if not found then raise exception 'NO_APP: That app is not in the list.'; end if;
+  perform lx_log(v_who, 'remove_app', p_app);
+end $$;
+
+create or replace function public.lx_reviews_admin(p_status text, p_page int default 0) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform lx_need_owner();
+  if p_status not in ('pending', 'published', 'hidden') then raise exception 'BAD_INPUT: Choose Waiting, Published or Hidden.'; end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object('id', r.id, 'app_id', r.app_id, 'app', a.name, 'stars', r.stars, 'review', r.review,
+             'name', r.name, 'status', r.status, 'at', r.updated_at) order by r.updated_at desc, r.id desc)
+    from (select * from lx_ratings where status = p_status and (review <> '' or p_status = 'hidden')
+          order by updated_at desc, id desc limit 20 offset 20 * least(greatest(coalesce(p_page, 0), 0), 1000)) r
+    join lx_apps a on a.id = r.app_id), '[]'::jsonb);
+end $$;
+
+create or replace function public.lx_moderate(p_ids bigint[], p_action text) returns int
+language plpgsql security definer set search_path = public as $$
+declare v_who text := lx_need_owner(); v_n int;
+begin
+  if p_ids is null or cardinality(p_ids) not between 1 and 200 then raise exception 'BAD_INPUT: Choose from 1 to 200 reviews.'; end if;
+  if p_action not in ('publish', 'hide', 'delete') then raise exception 'BAD_INPUT: Publish, Hide or Delete.'; end if;
+  if p_action = 'delete' then
+    delete from lx_ratings where id = any(p_ids);
+  else
+    update lx_ratings set status = case p_action when 'publish' then 'published' else 'hidden' end where id = any(p_ids);
+  end if;
+  get diagnostics v_n = row_count;
+  perform lx_log(v_who, 'moderate', null, jsonb_build_object('action', p_action, 'ids', to_jsonb(p_ids), 'count', v_n));
+  return v_n;
+end $$;
+
+-- Check one app's version now. Where the database cannot reach the web (pg_net missing), say so in its checks.
+create or replace function public.lx_check_now(p_app text) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_who text := lx_need_owner();
+begin
+  if not exists (select 1 from lx_apps where id = p_app) then raise exception 'NO_APP: That app is not in the list.'; end if;
+  if to_regprocedure('public.lx_check_one(text)') is not null then
+    execute 'select public.lx_check_one($1)' using p_app;
+  else
+    insert into lx_checks (app_id, ok, message) values (p_app, false, 'Version checks are not set up on this database.');
+  end if;
+  perform lx_log(v_who, 'check_now', p_app);
+end $$;
+
+revoke all on function public.lx_is_owner(), public.lx_need_owner(), public.lx_log(text, text, text, jsonb),
+  public.lx_admin_apps(), public.lx_save_app(jsonb), public.lx_order_apps(text[]), public.lx_set_listed(text, boolean),
+  public.lx_remove_app(text), public.lx_reviews_admin(text, int), public.lx_moderate(bigint[], text), public.lx_check_now(text)
+  from public, anon, authenticated;
+grant execute on function public.lx_is_owner() to anon, authenticated;
+grant execute on function public.lx_admin_apps(), public.lx_save_app(jsonb), public.lx_order_apps(text[]),
+  public.lx_set_listed(text, boolean), public.lx_remove_app(text), public.lx_reviews_admin(text, int),
+  public.lx_moderate(bigint[], text), public.lx_check_now(text) to authenticated;

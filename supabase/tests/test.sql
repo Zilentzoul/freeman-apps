@@ -99,3 +99,66 @@ select t_as('anon', '41.66.9.10');
 select t_ok((lx_rate('timemaster', gen_random_uuid(), 4)->>'stars_n')::int > 0, 'another address can still rate');
 reset role;
 select t_ok(not exists (select 1 from lx_rate_log where ip_hash = 'old'), 'rating clears the log older than a day');
+
+\echo '── 4: owner functions'
+reset role;
+insert into auth.users (email, email_confirmed_at) values ('felix@example.com', now()), ('someone@example.com', now()), ('unconfirmed@example.com', null);
+insert into lx_owners values ('felix@example.com'), ('unconfirmed@example.com');
+create temp table owner_calls (sql text);
+insert into owner_calls values
+  ($$select lx_admin_apps()$$),
+  ($$select lx_save_app('{"id":"newapp","name":"NewApp","open_url":"https://newapp.example.org"}')$$),
+  ($$select lx_order_apps(array['voxpulse','timemaster'])$$),
+  ($$select lx_set_listed('timemaster', false)$$),
+  ($$select lx_remove_app('timemaster')$$),
+  ($$select lx_reviews_admin('pending', 0)$$),
+  ($$select lx_moderate(array[1::bigint], 'delete')$$),
+  ($$select lx_check_now('timemaster')$$);
+grant select on owner_calls to anon, authenticated;
+select t_as('authenticated', null, null);
+select t_err(sql, 'NOT_OWNER', 'signed in with no email: ' || left(sql, 40)) from owner_calls;
+select t_as('authenticated', null, 'someone@example.com');
+select t_err(sql, 'NOT_OWNER', 'a confirmed user who is not an owner: ' || left(sql, 40)) from owner_calls;
+select t_as('authenticated', null, 'unconfirmed@example.com');
+select t_err(sql, 'NOT_OWNER', 'an owner whose email is not confirmed: ' || left(sql, 40)) from owner_calls;
+select t_as('anon');
+select t_err(sql, 'permission denied', 'the public cannot call it at all: ' || left(sql, 40)) from owner_calls;
+select t_ok(not lx_is_owner(), 'the public is not an owner');
+select t_as('authenticated', null, 'Felix@Example.com');
+select t_ok(lx_is_owner(), 'a confirmed owner is (whatever the capitals)');
+select t_err($$select lx_save_app('{"id":"newapp","name":"NewApp","open_url":"http://newapp.example.org"}')$$, 'BAD_URL', 'an http address is refused');
+select t_err($$select lx_save_app('{"id":"newapp","name":"NewApp","open_url":"https://newapp.example.org","icon_url":"javascript:alert(1)"}')$$, 'BAD_URL', 'so is any other address that is not https');
+select t_err($$select lx_save_app('{"id":"New App!","name":"NewApp","open_url":"https://newapp.example.org"}')$$, 'BAD_ID', 'a link name with spaces or capitals is refused');
+select t_err($$select lx_save_app('{"id":"newapp","name":"","open_url":"https://newapp.example.org"}')$$, 'BAD_INPUT', 'an app needs a name');
+select t_err($$select lx_save_app('{"id":"newapp","name":"NewApp","open_url":"https://newapp.example.org","colour":"red"}')$$, 'BAD_INPUT', 'a colour must be #rrggbb');
+select t_err($$select lx_save_app('{"id":"newapp","name":"NewApp","open_url":"https://newapp.example.org","category":"games"}')$$, 'BAD_INPUT', 'a category must be school, business or tools');
+select t_err($$select lx_save_app('{"id":"newapp","name":"NewApp","open_url":"https://newapp.example.org","version_source":"file"}')$$, 'BAD_INPUT', 'a version file source needs its address');
+select t_err($$select lx_save_app('{"id":"newapp","name":"NewApp","open_url":"https://newapp.example.org","version_source":"github","github_repo":"bad repo"}')$$, 'BAD_INPUT', 'a GitHub source needs owner/repo');
+reset role;
+select t_ok((select count(*) from lx_activity) = 0, 'nothing refused was logged');
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok(lx_save_app(E'{"id":"newapp","name":"New\u202eApp","tagline":"Track fees","open_url":"https://newapp.example.org","colour":"#0F766E","version_source":"file","version_url":"https://newapp.example.org/assets/version.json","listed":true}')->>'name' = 'NewApp', 'a good app saves, cleaned');
+reset role;
+select t_ok((select count(*) from lx_activity where action = 'save_app' and app_id = 'newapp' and who = 'felix@example.com') = 1, 'and Activity gains one row, with who');
+select t_ok((select colour from lx_apps where id = 'newapp') = '#0f766e', 'colours are kept in small letters');
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok((lx_save_app('{"id":"newapp","name":"NewApp 2","open_url":"https://newapp.example.org"}')->>'listed')::boolean, 'saving again updates it, and leaves whether it is shown alone');
+select lx_order_apps(array['newapp','voxpulse','timemaster']);
+select t_ok((select string_agg(a->>'id', ',') from jsonb_array_elements(lx_catalog()->'apps') a) = 'newapp,voxpulse,timemaster', 'the order set in the Engine Room is the catalog''s order');
+select lx_set_listed('newapp', false);
+select t_ok(lx_catalog()->'removed' ? 'newapp' and not (lx_catalog()::text like '%"id": "newapp"%'), 'hiding takes it off the list and names it in removed');
+select lx_set_listed('newapp', true);
+select lx_remove_app('newapp');
+select t_ok((select a->>'removed_at' is not null and not (a->>'listed')::boolean from jsonb_array_elements(lx_admin_apps()) a where a->>'id' = 'newapp') and lx_catalog()->'removed' ? 'newapp', 'removing keeps the app''s rows and names it in removed');
+select t_ok((select count(*) from jsonb_array_elements(lx_admin_apps()) a) = 5 and (select (a->>'pending')::int from jsonb_array_elements(lx_admin_apps()) a where a->>'id' = 'voxpulse') = 1, 'the Engine Room sees every app, with its waiting reviews');
+select t_ok(jsonb_array_length(lx_reviews_admin('pending', 0)) = 1, 'and the waiting review');
+select t_err($$select lx_moderate((select array_agg(g::bigint) from generate_series(1, 201) g), 'publish')$$, 'BAD_INPUT', 'moderating more than 200 at once is refused');
+select t_err($$select lx_moderate(array[1::bigint], 'ban')$$, 'BAD_INPUT', 'and an unknown action');
+select t_ok(lx_moderate((select array_agg((r->>'id')::bigint) from jsonb_array_elements(lx_reviews_admin('pending', 0)) r), 'publish') = 1, 'publishing a review');
+select t_as('anon');
+select t_ok(jsonb_array_length(lx_reviews('voxpulse')) = 1, 'shows it to the public');
+select t_as('authenticated', null, 'felix@example.com');
+select lx_check_now('timemaster');
+reset role;
+select t_ok((select count(*) from lx_activity where action in ('save_app','order_apps','set_listed','remove_app','moderate','check_now')) = 8, 'every change is in Activity');
+reset role;
