@@ -372,6 +372,7 @@
       const min = Math.max(1, Math.ceil((Number(r.headers.get('x-ratelimit-reset')) * 1000 - Date.now()) / 60000)) || 60;
       throw new Error(`GITHUB: GitHub has been asked too many times this hour. Try again in ${min} min, or use a link instead.`);
     }
+    if (r.status >= 500) throw new Error('GITHUB: GitHub is having trouble just now. Try again in a moment, or use a link instead.');
     if (!r.ok) return null;
     return asText ? r.text() : r.json();
   }
@@ -608,9 +609,9 @@
           if (p.version_source === 'github') {
             const rel = await github(`repos/${p.github_repo}/releases/latest`).catch(() => 'unknown');
             if (!rel) {
-              const d = await probe(p.open_url).catch(() => null);
-              if (d?.version_source !== 'file') { save.textContent = was; if (still()) wrong('version_source', `GitHub shows no public releases for ${p.github_repo} (it may be private), and its site has no version file. Set Updates to Not followed.`); return; }
-              p.version_source = 'file'; p.version_url = d.version_url; moved = ' Its updates now come from its own site, as GitHub shows no public releases for it.';
+              const d = await probe(p.open_url).catch(() => 'unknown');
+              if (d !== 'unknown' && d.version_source !== 'file') { save.textContent = was; if (!still()) toast(`${p.name} was not saved: its updates follow a GitHub project with no public releases.`, true); else wrong('version_source', `GitHub shows no public releases for ${p.github_repo} (it may be private), and its site has no version file. Set Updates to Not followed.`); return; }
+              if (d !== 'unknown') { p.version_source = 'file'; p.version_url = d.version_url; moved = ' Its updates now come from its own site, as GitHub shows no public releases for it.'; }
             }
           }
           try { await rpc('lx_save_app', { p }); }

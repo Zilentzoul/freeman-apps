@@ -120,7 +120,7 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
   await page.route('https://api.github.com/**', async (r) => {
     const path = new URL(r.request().url()).pathname; db.calls.push('github:' + path);
     if (db.githubBusy) return gj(r, { message: 'API rate limit exceeded' }, 403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 1500) });
-    if (db.githubDown) return r.abort();
+    if (db.githubDown) return r.abort(); if (db.githubSick) return gj(r, { message: 'oops' }, 502); if (db.slowRelease && /releases/.test(path)) await new Promise((x) => setTimeout(x, 700));
     if (db.slowGithub && /check-runs/.test(path)) await new Promise((x) => setTimeout(x, 900));
     const day = (n) => new Date(Date.now() - n * 86400000).toISOString();
     const repo = (o, name, n, x = {}) => ({ name, full_name: `${o}/${name}`, owner: { login: o }, description: null, homepage: null, has_pages: false, fork: false, archived: false, pushed_at: day(n), html_url: `https://github.com/${o}/${name}`, ...x });
@@ -640,6 +640,15 @@ for (const w of [320, 390, 1440]) { // the banner never hides what is under it o
   await page.click('button[aria-label="Edit VoxPulse"]'); await page.waitForSelector('#appName'); await page.click('main form button[type=submit]');
   await page.waitForFunction(() => /no public releases/i.test(document.querySelector('main form .err').textContent));
   ok(db.calls.filter((c) => c.startsWith('lx_save_app:')).length === n && await page.evaluate(() => document.querySelector('main details.more').open), 'with neither, it says so and saves nothing that would show red');
+  // the site or GitHub in trouble is not the same as "not there": the choice is kept
+  db.githubSick = true; await page.click('main form button[type=submit]'); await page.waitForSelector('.apps .app');
+  const last = () => JSON.parse(db.calls.filter((c) => c.startsWith('lx_save_app:')).pop().slice(12)).p;
+  ok(last().version_source === 'github' && db.calls.filter((c) => c.startsWith('lx_save_app:')).length === n + 1, 'GitHub having trouble never changes what you chose'); db.githubSick = false;
+  db.apps[1].open_url = 'https://gone.example.org/'; await page.reload(); await page.waitForSelector('.apps .app'); await page.click('button[aria-label="Edit VoxPulse"]'); await page.fill('#appName', 'Vox renamed'); await page.click('main form button[type=submit]');
+  await page.waitForSelector('.apps .app'); ok(last().name === 'Vox renamed', 'nor does its site being away stop a new name from saving');
+  db.apps[1].open_url = 'https://noversion.example.org/'; db.slowRelease = true; await page.reload(); await page.waitForSelector('.apps .app'); await page.click('button[aria-label="Edit Vox renamed"]'); await page.waitForSelector('#appName'); await page.click('main form button[type=submit]'); await page.click('text=Back to the apps');
+  await page.waitForFunction(() => /was not saved/.test(document.querySelector('#toast').textContent)); ok(true, 'leaving while it checks still says when nothing was saved'); db.slowRelease = false;
+  await page.click('button[aria-label="Edit Vox renamed"]'); await page.waitForSelector('#appName');
   // GitHub away: the choice is kept
   db.githubDown = true; await page.click('main form button[type=submit]'); await page.waitForSelector('.apps .app');
   ok(JSON.parse(db.calls.filter((c) => c.startsWith('lx_save_app:')).pop().slice(12)).p.version_source === 'github', 'and when GitHub cannot be asked, your choice is saved as it is');
