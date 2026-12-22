@@ -3,7 +3,7 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
-  const APP_VERSION = '1.2.0';   // the same as version.json, which open pages compare with
+  const APP_VERSION = '1.2.1';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   const sb = window.supabase.createClient(C.url, C.key, {
     auth: { persistSession: true, autoRefreshToken: true, storageKey: 'lx-engine-auth' },
@@ -275,7 +275,7 @@
     if (a.version_source === 'none') facts.append(el('span', {}, el('i', { class: 'dot warn' }), 'Updates are not followed: no version file'));
     else if (!last) facts.append(el('span', {}, el('i', { class: 'dot' }), a.version ? `Version ${a.version} · not checked yet` : 'Not checked yet'));
     else if (last.ok) facts.append(el('span', {}, el('i', { class: 'dot ok' }), `Version ${a.version || '?'} · checked ${ago(last.at)}`));
-    else facts.append(el('span', { class: 'bad' }, el('i', { class: 'dot bad' }), `${last.message} · ${ago(last.at)}`));
+    else facts.append(el('span', { class: 'bad' }, el('i', { class: 'dot bad' }), `${/GitHub \(404\)/.test(last.message) ? 'GitHub shows no public releases for it. Press Edit, then Save changes, to follow its own site' : last.message} · ${ago(last.at)}`));
     const n = Number(a.stars_n || 0);
     facts.append(n ? el('span', {}, el('span', { class: 'stars', 'aria-hidden': 'true', text: starText(a.stars_avg) }), ` ${a.stars_avg} from ${n} rating${n === 1 ? '' : 's'}`)
       : el('span', { text: 'No ratings yet' }));
@@ -602,7 +602,17 @@
       const mine = addRun, still = () => view === 'edit' && mine === addRun;
       busy(save, async () => {
         const was = save.textContent; save.textContent = 'Saving…';
+        let moved = '';
         try {
+          // A private project, or one with no releases, answers "not found" to everyone: the app's own site is asked instead.
+          if (p.version_source === 'github') {
+            const rel = await github(`repos/${p.github_repo}/releases/latest`).catch(() => 'unknown');
+            if (!rel) {
+              const d = await probe(p.open_url).catch(() => null);
+              if (d?.version_source !== 'file') { save.textContent = was; if (still()) wrong('version_source', `GitHub shows no public releases for ${p.github_repo} (it may be private), and its site has no version file. Set Updates to Not followed.`); return; }
+              p.version_source = 'file'; p.version_url = d.version_url; moved = ' Its updates now come from its own site, as GitHub shows no public releases for it.';
+            }
+          }
           try { await rpc('lx_save_app', { p }); }
           catch (x) {   // another tab took the name since this list was read: use the next free one, unless it is this same app
             if (editing || !/^TAKEN/.test(x.message)) throw x;
@@ -612,7 +622,7 @@
             p.id = freeId(p.name); await rpc('lx_save_app', { p });
           }
           if (p.version_source !== 'none') { try { await rpc('lx_check_now', { p_app: p.id }); } catch { /* the hourly check will do it */ } }
-          toast(editing ? `${p.name} is saved.` : `${p.name} is added${p.listed ? ' and shown in the launcher' : ''}.`);
+          toast((editing ? `${p.name} is saved.` : `${p.name} is added${p.listed ? ' and shown in the launcher' : ''}.`) + moved);
           if (still()) go('apps'); else if (here('apps')) showApps();
         } catch (x) { if (!still()) toast(`${p.name} was not saved. ${plain(x)}`, true); err.textContent = plain(x); save.textContent = was; }
       });

@@ -623,6 +623,28 @@ for (const w of [320, 390, 1440]) { // the banner never hides what is under it o
   ok(!/\.\.\/icon\.png/.test(r.shared), 'and the header shows the Engine Room\u2019s own');
   await ctx.close();
 }
+{ // updates set to follow a private GitHub project (or one with no releases), as happened to Sankofa Schools
+  const { ctx, page, db } = await open();
+  Object.assign(db.apps[1], { version_source: 'github', version_url: null, github_repo: 'Zilentzoul/private-one', open_url: 'https://newapp.example.org/', checks: [{ at: new Date().toISOString(), ok: false, message: "Couldn't reach GitHub (404)" }] });
+  await signIn(page); await page.waitForSelector('.apps .app');
+  const t = await page.textContent('.apps .app:nth-child(2)');
+  ok(/no public releases/i.test(t) && /Edit/.test(t) && !/404/.test(t), 'the card says what is wrong and what to press, not a number', t);
+  await page.click('button[aria-label="Edit VoxPulse"]'); await page.waitForSelector('#appName');
+  await page.click('main form button[type=submit]'); await page.waitForSelector('.apps .app');
+  const saved = JSON.parse(db.calls.filter((c) => c.startsWith('lx_save_app:')).pop().slice(12)).p;
+  ok(saved.version_source === 'file' && saved.version_url === 'https://newapp.example.org/assets/version.json', 'saving finds the version file on its own site and follows that instead', JSON.stringify(saved));
+  ok(/its own site/.test(await page.textContent('#toast')), 'and says so', await page.textContent('#toast'));
+  // no version file either: said before anything is saved
+  Object.assign(db.apps[1], { version_source: 'github', version_url: null, open_url: 'https://noversion.example.org/' });
+  await page.reload(); await page.waitForSelector('.apps .app'); const n = db.calls.filter((c) => c.startsWith('lx_save_app:')).length;
+  await page.click('button[aria-label="Edit VoxPulse"]'); await page.waitForSelector('#appName'); await page.click('main form button[type=submit]');
+  await page.waitForFunction(() => /no public releases/i.test(document.querySelector('main form .err').textContent));
+  ok(db.calls.filter((c) => c.startsWith('lx_save_app:')).length === n && await page.evaluate(() => document.querySelector('main details.more').open), 'with neither, it says so and saves nothing that would show red');
+  // GitHub away: the choice is kept
+  db.githubDown = true; await page.click('main form button[type=submit]'); await page.waitForSelector('.apps .app');
+  ok(JSON.parse(db.calls.filter((c) => c.startsWith('lx_save_app:')).pop().slice(12)).p.version_source === 'github', 'and when GitHub cannot be asked, your choice is saved as it is');
+  await ctx.close();
+}
 { // star-only ratings, a line for each connection
   const { ctx, page, db } = await open();
   const now = new Date().toISOString();
