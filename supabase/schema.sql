@@ -410,3 +410,150 @@ grant execute on function public.lx_is_owner() to anon, authenticated;
 grant execute on function public.lx_admin_apps(), public.lx_save_app(jsonb), public.lx_order_apps(text[]),
   public.lx_set_listed(text, boolean), public.lx_remove_app(text), public.lx_reviews_admin(text, int),
   public.lx_moderate(bigint[], text), public.lx_check_now(text) to authenticated;
+
+-- ─────────────────────────── Version checks ───────────────────────────
+
+-- Read one answer from an app's version file (kind 'file') or its latest GitHub release (kind 'github').
+-- Every answer is logged as a check; a version is added only when it is newer than the one shown.
+-- Notes become plain text: at most 3 releases of 6 items, each at most 300 characters.
+create or replace function public.lx_ingest(p_app text, p_status int, p_body text, p_kind text) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare
+  j jsonb; v_ver text; v_built text; v_notes jsonb := '[]'::jsonb; rel jsonb; it jsonb; items jsonb; line text;
+  v_cur text; v_msg text; v_ok boolean := false;
+begin
+  begin
+    if coalesce(p_status, 0) <> 200 then
+      v_msg := case when p_kind = 'github' then 'Couldn''t reach GitHub' else 'Couldn''t reach the version file' end
+               || case when coalesce(p_status, 0) = 0 then ' (no answer)' else ' (' || p_status || ')' end;
+    elsif length(coalesce(p_body, '')) > 65536 then
+      v_msg := 'The version file is too large';
+    else
+      begin
+        j := p_body::jsonb;
+      exception when others then j := null;
+      end;
+      if j is null or jsonb_typeof(j) <> 'object' then
+        v_msg := 'The version file isn''t readable';
+      elsif p_kind = 'github' then
+        v_ver := regexp_replace(coalesce(j->>'tag_name', ''), '^[vV]', '');
+        v_built := left(coalesce(j->>'published_at', ''), 10);
+        items := '[]'::jsonb;
+        foreach line in array string_to_array(coalesce(j->>'body', ''), E'\n') loop
+          -- plain text: no carriage return, no Markdown bold or code marks
+          line := lx_clean(regexp_replace(regexp_replace(line, E'\r$', ''), '\*\*|`', '', 'g'), 100000);
+          if line like '- %' and jsonb_array_length(items) < 6 and lx_clean(substr(line, 3), 300) <> '' then
+            items := items || to_jsonb(lx_clean(substr(line, 3), 300));
+          end if;
+        end loop;
+        if lx_is_version(v_ver) then
+          v_notes := jsonb_build_array(jsonb_build_object('version', v_ver, 'date', lx_clean(v_built, 40), 'items', items));
+        end if;
+      else
+        v_ver := j->>'version';
+        v_built := coalesce(j->>'built', j->>'date', '');
+        if jsonb_typeof(j->'notes') = 'array' then
+          for rel in select x from jsonb_array_elements(j->'notes') x limit 50 loop
+            exit when jsonb_array_length(v_notes) >= 3;
+            continue when jsonb_typeof(rel) <> 'object' or not lx_is_version(rel->>'version');
+            items := '[]'::jsonb;
+            if jsonb_typeof(rel->'items') = 'array' then
+              for it in select x from jsonb_array_elements(rel->'items') x limit 50 loop
+                exit when jsonb_array_length(items) >= 6;
+                continue when jsonb_typeof(it) <> 'string' or lx_clean(it #>> '{}', 300) = '';
+                items := items || to_jsonb(lx_clean(it #>> '{}', 300));
+              end loop;
+            end if;
+            v_notes := v_notes || jsonb_build_object('version', rel->>'version',
+                         'date', lx_clean(coalesce(rel->>'date', rel->>'built', ''), 40), 'items', items);
+          end loop;
+        end if;
+      end if;
+      if v_msg is null and not lx_is_version(v_ver) then
+        v_msg := 'The version file has no version number like 2.11.0';
+      end if;
+    end if;
+
+    if v_msg is null then
+      v_ok := true;
+      select version into v_cur from lx_versions where app_id = p_app order by lx_vkey(version) desc limit 1;
+      if v_cur is null or lx_vkey(v_ver) > lx_vkey(v_cur) then
+        insert into lx_versions (app_id, version, built, notes) values (p_app, v_ver, lx_clean(v_built, 40), v_notes)
+        on conflict (app_id, version) do nothing;
+        v_msg := 'New version ' || v_ver;
+      else
+        v_msg := 'Up to date at ' || v_cur;
+      end if;
+    end if;
+  exception when others then
+    v_ok := false; v_msg := 'The version file isn''t readable';
+  end;
+
+  insert into lx_checks (app_id, ok, message) values (p_app, v_ok, left(v_msg, 200));
+  delete from lx_checks where app_id = p_app and id not in
+    (select id from lx_checks where app_id = p_app order by at desc, id desc limit 50);
+  return v_ok;
+end $$;
+revoke all on function public.lx_ingest(text, int, text, text), public.lx_hash(text), public.lx_caller_ip(),
+  public.lx_clean(text, int), public.lx_is_version(text), public.lx_https(text), public.lx_vkey(text) from public, anon, authenticated;
+
+-- The network side, made only where pg_net exists (the live project; not the local test database).
+do $outer$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_net') then
+    execute $f$
+      create or replace function public.lx_check_one(p_app text) returns bigint
+      language plpgsql security definer set search_path = public as $$
+      declare a lx_apps; v_id bigint; v_url text;
+      begin
+        select * into a from lx_apps where id = p_app;
+        if not found or a.version_source = 'none' then return null; end if;
+        v_url := case a.version_source when 'file' then a.version_url
+                 else 'https://api.github.com/repos/' || a.github_repo || '/releases/latest' end;
+        if not lx_https(v_url) then return null; end if;
+        select net.http_get(url := v_url,
+                            headers := jsonb_build_object('User-Agent', 'LetxCode-version-check', 'Accept', 'application/json'),
+                            timeout_milliseconds := 5000) into v_id;
+        insert into lx_pending (request_id, app_id, kind) values (v_id, p_app, a.version_source);
+        return v_id;
+      end $$;
+
+      create or replace function public.lx_check_all() returns int
+      language plpgsql security definer set search_path = public as $$
+      declare a record; n int := 0;
+      begin
+        for a in select id from lx_apps where listed and removed_at is null and version_source <> 'none' loop
+          perform lx_check_one(a.id); n := n + 1;
+        end loop;
+        return n;
+      end $$;
+
+      -- Read the answers that have come back and check them; give up on any with no answer after 10 minutes.
+      create or replace function public.lx_collect() returns int
+      language plpgsql security definer set search_path = public as $$
+      declare p record; r record; n int := 0;
+      begin
+        for p in select * from lx_pending order by at loop
+          select status_code, content, timed_out, error_msg into r from net._http_response where id = p.request_id;
+          if found then
+            perform lx_ingest(p.app_id, case when r.timed_out or r.error_msg is not null then 0 else r.status_code end,
+                              r.content, p.kind);
+            delete from lx_pending where request_id = p.request_id; n := n + 1;
+          elsif p.at < now() - interval '10 minutes' then
+            perform lx_ingest(p.app_id, 0, null, p.kind);
+            delete from lx_pending where request_id = p.request_id; n := n + 1;
+          end if;
+        end loop;
+        return n;
+      end $$;
+
+      revoke all on function public.lx_check_one(text), public.lx_check_all(), public.lx_collect() from public, anon, authenticated;
+    $f$;
+  end if;
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule('lx-check', '7 * * * *', 'select public.lx_check_all()');
+    perform cron.schedule('lx-collect', '* * * * *', 'select public.lx_collect()');
+    perform cron.schedule('lx-tidy', '17 3 * * *',
+      $$delete from cron.job_run_details where end_time < now() - interval '7 days'$$);
+  end if;
+end $outer$;

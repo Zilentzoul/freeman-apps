@@ -162,3 +162,34 @@ select lx_check_now('timemaster');
 reset role;
 select t_ok((select count(*) from lx_activity where action in ('save_app','order_apps','set_listed','remove_app','moderate','check_now')) = 8, 'every change is in Activity');
 reset role;
+
+\echo '── 5: reading version files'
+reset role;
+select t_ok(not has_function_privilege('anon', 'lx_ingest(text,int,text,text)', 'execute') and not has_function_privilege('authenticated', 'lx_ingest(text,int,text,text)', 'execute'), 'only the database itself reads version files');
+select t_ok(lx_ingest('timemaster', 200, '{"version":"2.11.1","date":"2026-12-21","notes":[{"version":"2.11.1","date":"2026-12-21","items":["Control Room: every button works again","Security: newest PDF library"]},{"version":"2.11.0","items":["One tap"]}]}', 'file'), 'TimeMaster''s real version file is read');
+select t_ok((select built = '2026-12-21' and notes->0->'items'->>0 = 'Control Room: every button works again' from lx_versions where app_id = 'timemaster' and version = '2.11.1'), 'its version, date and notes are kept');
+select t_ok((select a->>'version' from jsonb_array_elements(lx_catalog()->'apps') a where a->>'id' = 'timemaster') = '2.11.1', 'and the catalog shows 2.11.1');
+select t_ok(lx_ingest('timemaster', 200, '{"version":"2.11.1","built":"2026-12-21","notes":[]}', 'file') and (select count(*) from lx_versions where app_id = 'timemaster' and version = '2.11.1') = 1, 'the same version again adds nothing, and the check is good');
+select t_ok((select ok and message like '%2.11.1%' from lx_checks where app_id = 'timemaster' order by id desc limit 1), 'and says which version it found');
+select t_ok(not lx_ingest('timemaster', 404, 'Not found', 'file'), 'a 404 is a failed check');
+select t_ok((select not ok and message = 'Couldn''t reach the version file (404)' from lx_checks where app_id = 'timemaster' order by id desc limit 1), 'with a plain message');
+select t_ok(not lx_ingest('timemaster', 200, '<!doctype html><html>Welcome</html>', 'file'), 'a page instead of a version file fails');
+select t_ok((select message = 'The version file isn''t readable' from lx_checks where app_id = 'timemaster' order by id desc limit 1), 'and says the file isn''t readable');
+select t_ok(not lx_ingest('timemaster', 200, '', 'file') and not lx_ingest('timemaster', 200, '[1,2]', 'file'), 'an empty or non-object answer fails');
+select t_ok(not lx_ingest('timemaster', 200, '{"version":"latest"}', 'file'), '"latest" is not a version');
+select t_ok(not lx_ingest('timemaster', 200, '{"version":"9.9.9","pad":"' || repeat('x', 70000) || '"}', 'file'), 'a file over 64 KB fails');
+select t_ok((select a->>'version' from jsonb_array_elements(lx_catalog()->'apps') a where a->>'id' = 'timemaster') = '2.11.1', 'after all those failures the version shown is unchanged');
+select t_ok(lx_ingest('timemaster', 200, (select jsonb_build_object('version', '2.12.0', 'notes',
+  (select jsonb_agg(jsonb_build_object('version', '2.12.' || g, 'items', (select jsonb_agg(case when g = 1 and i = 1 then repeat('n', 400) else 'n' end) from generate_series(1, 50) i))) from generate_series(1, 100) g))::text), 'file'), 'a version file with 5,000 notes (under 64 KB) is read');
+select t_ok((select jsonb_array_length(notes) = 3 and jsonb_array_length(notes->0->'items') = 6 and length(notes->0->'items'->>0) = 300 from lx_versions where app_id = 'timemaster' and version = '2.12.0'), 'but keeps 3 releases of 6 notes, each cut to 300 characters');
+select t_ok(lx_ingest('timemaster', 200, E'{"version":"2.12.1","notes":[{"version":"2.12.1","items":["<b>bold</b> \u202eflip", 5, ""]},{"version":"latest","items":["x"]}]}', 'file'), 'notes with marks, numbers and blanks are read');
+select t_ok((select notes = '[{"version":"2.12.1","date":"","items":["<b>bold</b> flip"]}]'::jsonb from lx_versions where app_id = 'timemaster' and version = '2.12.1'), 'notes are plain cleaned text; numbers, blanks and bad versions are dropped');
+select t_ok(lx_ingest('timemaster', 200, '{"version":"2.0.0"}', 'file'), 'an older version is a good check');
+select t_ok((select a->>'version' from jsonb_array_elements(lx_catalog()->'apps') a where a->>'id' = 'timemaster') = '2.12.1', 'but is not added');
+select t_ok(lx_ingest('voxpulse', 200, '{"tag_name":"v1.4.0","published_at":"2026-12-20T10:00:00Z","body":"Intro\n- **Update** button\n- Faster `now`\nNot a note"}', 'github'), 'a GitHub release is read');
+select t_ok((select built = '2026-12-20' and notes = '[{"version":"1.4.0","date":"2026-12-20","items":["Update button","Faster now"]}]'::jsonb from lx_versions where app_id = 'voxpulse' and version = '1.4.0'), 'as version 1.4.0 with its "- " lines as notes');
+select t_ok(not lx_ingest('voxpulse', 403, '{"message":"rate limit"}', 'github'), 'a refused GitHub call fails');
+select t_ok((select message = 'Couldn''t reach GitHub (403)' from lx_checks where app_id = 'voxpulse' order by id desc limit 1), 'and says GitHub could not be reached');
+select count(*) from (select lx_ingest('voxpulse', 500, '', 'github') from generate_series(1, 60)) x;
+select t_ok((select count(*) from lx_checks where app_id = 'voxpulse') = 50, 'only the last 50 checks are kept');
+select t_ok(to_regprocedure('public.lx_check_one(text)') is null, 'without pg_net (here) the network functions are not made, and the schema still applies');
