@@ -840,7 +840,7 @@ declare
   v_name text := lower(btrim(coalesce(p_username, ''))); v_pass text := coalesce(p_password, '');
   v_nh text; v_ih text; v_try bigint; v_email text; v_hash text; v_right boolean;
 begin
-  v_nh := lx_hash('signin:' || left(v_name, 200)); v_ih := lx_hash('signin:' || lx_caller_ip());
+  v_nh := lx_hash('signin name:' || left(v_name, 200)); v_ih := lx_hash('signin from:' || lx_caller_ip());
   perform pg_advisory_xact_lock(hashtextextended(v_ih, 0));   -- tries sent at once are counted one after the other,
   perform pg_advisory_xact_lock(hashtextextended(v_nh, 0));   -- by connection first and then by username, so two never wait for each other
   delete from lx_signin_tries where at < now() - interval '1 day';

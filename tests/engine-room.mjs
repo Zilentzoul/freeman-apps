@@ -51,7 +51,7 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
         user: { id: '11111111-1111-4111-8111-111111111111', email: body.email, aud: 'authenticated', role: 'authenticated' } });
     }
     const user = { id: '11111111-1111-4111-8111-111111111111', email: db.owner, aud: 'authenticated', role: 'authenticated' };
-    if (u.pathname === '/auth/v1/user' && req.method() === 'GET') return db.linkDead || !/^Bearer (tok|link-tok)$/.test(req.headers().authorization || '') ? json(403, { code: 403, error_code: 'session_not_found', msg: 'Session not found' }) : json(200, user);
+    if (u.pathname === '/auth/v1/user' && req.method() === 'GET') return (db.linkUsed && /link-tok/.test(req.headers().authorization)) || db.linkDead || !/^Bearer (tok|link-tok)$/.test(req.headers().authorization || '') ? json(403, { code: 403, error_code: 'session_not_found', msg: 'Session not found' }) : json(200, user);
     if (u.pathname === '/auth/v1/user') {
       if (db.userDown) return route.abort();
       if (body.password === db.password) return json(422, { code: 422, error_code: 'same_password', msg: 'New password should be different from the old password.' });
@@ -63,7 +63,7 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
       if (db.recover === 'many') return json(429, { code: 429, error_code: 'over_email_send_rate_limit', msg: 'email rate limit exceeded' });
       return json(200, {});
     }
-    if (u.pathname === '/auth/v1/logout') db.calls.push('logout:' + u.searchParams.get('scope'));
+    if (u.pathname === '/auth/v1/logout') { db.calls.push('logout:' + u.searchParams.get('scope')); if (u.searchParams.get('scope') === 'others' && /Bearer tok$/.test(req.headers().authorization)) db.linkUsed = true; }
     if (u.pathname === '/auth/v1/logout') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } });
     if (u.pathname === '/functions/v1/lx-probe') {
       db.calls.push('probe:' + body.url);
@@ -858,7 +858,8 @@ const LINK = '#access_token=link-tok&expires_in=3600&refresh_token=r&token_type=
   db.userDown = true; await page.fill('#rAgain', 'brand-new-words'); await page.click('button:has-text("Save the new password")'); await page.waitForFunction(() => /could not be reached/.test(document.querySelector('form.signin .err').textContent)); ok(await page.inputValue('#rPass') === 'brand-new-words', 'a dropped connection says so and keeps what was typed'); db.userDown = false;
   await page.click('button:has-text("Save the new password")'); await page.waitForSelector('.apps .app');
   ok(db.password === 'brand-new-words' && db.calls.includes('logout:others'), 'the new password is saved, every other sign-in ends, and the Engine Room opens');
-  await page.reload(); await page.waitForSelector('.apps .app'); ok(true, 'and it is an ordinary sign-in from then on'); ok(!errs.length, 'nothing in the console', errs.join(' | ')); await ctx.close();
+  await page.reload(); await page.waitForSelector('.apps .app'); ok(true, 'and it is an ordinary sign-in from then on');
+  await page.goto('about:blank'); await page.goto(BASE + LINK); await page.waitForFunction(() => document.querySelector('#login, #rPass, .apps .app')); ok(!(await page.$('#rPass')), 'the same link again, from the browser\u2019s history, opens no form'); ok(!errs.length, 'nothing in the console', errs.join(' | ')); await ctx.close();
 }
 { // review: a made-up link must never open the new password form on a browser that is still signed in
   for (const [age, what, fake] of [[31, 'after the 30 minutes', '#access_token=x&type=recovery'], [5, 'within them', '#access_token=x&type=recovery'], [31, 'with every part of a real one', '#access_token=x&expires_in=3600&refresh_token=x&token_type=bearer&type=recovery']]) {

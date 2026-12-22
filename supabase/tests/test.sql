@@ -439,7 +439,7 @@ select t_ok(lx_sign_in_email('felix.letxcode', 'right-password')->>'email' = 'fe
 reset role;
 select t_ok((select count(*) = 10 from lx_signin_tries), 'a good sign-in leaves the other connection''s tries counted, and none of its own');
 select t_ok((select bool_and(name_hash !~* 'felix' and ip_hash !~ '41\.66') from lx_signin_tries), 'what was typed and where from are kept only as fingerprints');
-insert into lx_signin_tries (name_hash, ip_hash) select lx_hash('signin:felix.letxcode'), 'c' || g from generate_series(1, 50) g;
+insert into lx_signin_tries (name_hash, ip_hash) select lx_hash('signin name:felix.letxcode'), 'c' || g from generate_series(1, 50) g;
 select t_as('anon', '154.160.1.7'); select t_ok(lx_sign_in_email('felix.letxcode', 'right-password')->>'error' = 'TOO_MANY', 'fifty wrong tries from many connections pause the username'); reset role;
 update lx_signin_tries set at = now() - interval '16 minutes';
 select t_as('anon', '41.66.200.9'); select t_ok(lx_sign_in_email('felix.letxcode', 'right-password')->>'email' = 'felix@example.com', 'after 15 minutes it opens again'); reset role;
@@ -479,3 +479,5 @@ insert into lx_signin_tries (name_hash, ip_hash) select 'n' || g, 'c' || g from 
 select t_as('anon', '154.160.1.9'); select t_ok(lx_sign_in_email('somebody', 'x')->>'error' = 'TOO_MANY', 'three hundred wrong tries from everywhere pause username sign-ins, so the database is never kept busy'); reset role;
 delete from lx_signin_tries;
 select t_ok((select prosrc ~ 'advisory_xact_lock\(hashtextextended\(v_nh' from pg_proc where proname = 'lx_sign_in_email'), 'tries at one username are counted one after the other');
+select t_as('anon', '41.66.200.77'); select lx_sign_in_email('41.66.200.77', 'x') \g /dev/null
+reset role; select t_ok((select bool_and(name_hash <> ip_hash) from lx_signin_tries), 'an address typed as a username never shares a lock with that connection');

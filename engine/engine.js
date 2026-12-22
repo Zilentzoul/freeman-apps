@@ -204,7 +204,7 @@
   function badPair(a, b) {
     return a.length < MIN_PASS ? `Use at least ${MIN_PASS} characters.` : a.length > 72 ? 'Use at most 72 characters.' : a !== b ? 'The two new passwords are not the same.' : '';
   }
-  async function savePassword(password) {
+  async function savePassword(password, linkFor) {
     const { error } = await sb.auth.updateUser({ password });
     if (error) {
       if (error.code === 'same_password') return 'That is the password you have now. Choose a different one.';
@@ -212,6 +212,9 @@
       if (error.name === 'AuthSessionMissingError' || error.code === 'session_not_found' || error.status === 401 || error.status === 403) return 'This sign-in has ended, so nothing was changed. Ask for a new link.';
       return plain(error);
     }
+    // After a reset link: sign in afresh, so the link's own sign-in ends with the others and the link in the browser's
+    // history opens nothing.
+    if (linkFor) { const r = await sb.auth.signInWithPassword({ email: linkFor, password }); if (r.data?.session) session = r.data.session; }
     let ended = false;
     try { ended = !(await sb.auth.signOut({ scope: 'others' })).error; } catch { /* said below */ }
     try { await rpc('lx_password_changed'); } catch { /* the password is saved; only the note in Activity is missing */ }
@@ -234,7 +237,7 @@
       e.preventDefault(); a.hide(); b.hide(); err.textContent = badPair(a.input.value, b.input.value);
       if (err.textContent) return;
       await busy(go, async () => {
-        go.textContent = 'Saving…'; err.textContent = await savePassword(a.input.value);
+        go.textContent = 'Saving…'; err.textContent = await savePassword(a.input.value, email);
         if (!err.textContent && session) enter();
       });
     });
