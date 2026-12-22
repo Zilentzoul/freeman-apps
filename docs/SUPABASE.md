@@ -57,3 +57,15 @@ Steps 1 to 3 were done on 22 December 2026: sign-ups are off, the owner is **ffg
 
 - `.github/workflows/supabase-keep-awake.yml` reads the app list every other day, so the free project is not paused.
 - `.github/workflows/supabase-backup.yml` makes a weekly copy, encrypted because this repository is public, and keeps it for 90 days. It does nothing until the two secrets above are set.
+
+## The Engine Room (part 2, 22 December 2026)
+
+`engine/` is published at `/engine/` on the LetxCode Apps sites (`node scripts/build-web.mjs` builds `dist/`, with the security headers in `dist/_headers`). Sign in with the owner's email and password.
+
+- **Apps:** every app with its version, its last check, its stars and its waiting reviews. From here you can change the order, Hide, Remove (each confirmation names the app and says installed copies stay), Edit, and Check now.
+- **Add an app:** paste its link and press **Look it up** (`lx-probe`); check the details, then add it. If the app has no version file, the Engine Room shows the request to give the Claude that built it.
+- **Reviews:** Waiting, Published and Hidden. Publish, Hide and Delete each name the review's first words.
+- **System check:** the database, security on every table, the version checks and when they last ran, apps that did not answer, keep-awake and the weekly copy (from GitHub), and the owners.
+- **Activity:** every change, newest first.
+
+Database 1.0.2 added `lx_activity_list` and `lx_system`, both owner-only. Test: `node scripts/build-web.mjs && node tests/engine-room.mjs` (60 checks against a fake database, at 320–1280 px).

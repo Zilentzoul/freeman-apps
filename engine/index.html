@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="same-origin">
+<meta name="theme-color" content="#0e1013">
+<title>Engine Room · LetxCode Apps</title>
+<link rel="icon" href="../icon.png">
+<link rel="stylesheet" href="engine.css">
+<script src="config.js" defer></script>
+<script src="vendor/supabase-2.119.2.js" defer></script>
+<script src="engine.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <img src="../icon.png" alt="" width="26" height="26">
+    <span class="word">LETXCODE</span>
+    <span class="sub">ENGINE ROOM</span>
+  </div>
+  <span class="grow"></span>
+  <span id="who" class="who"></span>
+  <button id="signout" class="btn ghost sm hide" type="button">Sign out</button>
+</header>
+
+<div class="shell">
+  <nav id="nav" class="nav hide" aria-label="Sections">
+    <button type="button" data-view="apps"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Apps</span></button>
+    <button type="button" data-view="reviews"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg><span>Reviews</span><b id="pendingCount" class="badge hide"></b></button>
+    <button type="button" data-view="system"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span>System check</span></button>
+    <button type="button" data-view="activity"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Activity</span></button>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<dialog id="confirm" class="confirm">
+  <form method="dialog">
+    <h2 id="cfTitle"></h2>
+    <p id="cfText"></p>
+    <p id="cfMore" class="muted"></p>
+    <div class="row end">
+      <button value="no" class="btn ghost" type="submit" id="cfNo">Cancel</button>
+      <button value="yes" class="btn white" type="submit" id="cfYes"></button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

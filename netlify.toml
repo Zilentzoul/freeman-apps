@@ -1,0 +1,4 @@
+# LetxCode Apps on Netlify: the page at the root, the Engine Room at /engine/. Headers come from dist/_headers.
+[build]
+  command = "node scripts/build-web.mjs"
+  publish = "dist"
