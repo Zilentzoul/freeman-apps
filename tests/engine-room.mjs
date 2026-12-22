@@ -62,7 +62,7 @@ async function wire(page, db, { owner = true, copy = null } = {}) {
     if (fn === 'lx_is_owner') return json(200, owner);
     if (!owner) return json(400, { code: 'P0001', message: 'NOT_OWNER: Only LetxCode\u2019s owner can do that. Sign in again.' });
     switch (fn) {
-      case 'lx_admin_apps': return json(200, db.apps.slice().sort((a, b) => a.position - b.position));
+      case 'lx_admin_apps': if (db.slowApps) await new Promise((r) => setTimeout(r, 900)); return json(200, db.apps.slice().sort((a, b) => a.position - b.position));
       case 'lx_save_app': {
         const p = body.p; let a = db.apps.find((x) => x.id === p.id);
         if (a && p.mode === 'add') return json(400, { code: 'P0001', message: `TAKEN: The link name "${p.id}" is taken. Choose another.` });
@@ -74,6 +74,7 @@ async function wire(page, db, { owner = true, copy = null } = {}) {
       case 'lx_set_listed': { const a = db.apps.find((x) => x.id === body.p_app); a.listed = body.p_listed; if (body.p_listed) a.removed_at = null; return json(200, null); }
       case 'lx_remove_app': { const a = db.apps.find((x) => x.id === body.p_app); a.removed_at = new Date().toISOString(); a.listed = false; return json(200, null); }
       case 'lx_reviews_admin': {
+        if (db.reviewsDown) return json(500, { message: 'down' });
         const q = (body.p_query || '').toLowerCase();
         if (db.slow && q === db.slow) await new Promise((r) => setTimeout(r, 1000));
         return json(200, db.reviews.filter((r) => r.status === body.p_status && (!body.p_app || r.app_id === body.p_app)
@@ -103,7 +104,7 @@ async function wire(page, db, { owner = true, copy = null } = {}) {
   });
   const copyAt = copy;
   await page.route('https://api.github.com/**/actions/artifacts**', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' },
-    body: JSON.stringify(copyAt ? { total_count: 1, artifacts: [{ created_at: copyAt, expired: false, size_in_bytes: 48210 }] } : { total_count: 0, artifacts: [] }) }));
+    body: JSON.stringify(copyAt ? { total_count: 1, artifacts: [{ created_at: new Date().toISOString(), expired: false, workflow_run: { head_branch: 'main', repository_id: 1, head_repository_id: 2 } }, { created_at: copyAt, expired: false, size_in_bytes: 48210, workflow_run: { head_branch: 'main', repository_id: 1, head_repository_id: 1 } }] } : { total_count: 0, artifacts: [] }) }));
   await page.route(/api\.github\.com\/.*\/workflows\//, (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ workflow_runs: [{ conclusion: 'success', updated_at: new Date().toISOString() }] }) }));
 }
 
@@ -294,6 +295,46 @@ console.log('Engine Room');
 {
   const robots = await readFile(join(DIST, 'robots.txt'), 'utf8');
   ok(!/engine/.test(robots), 'robots.txt does not point at the Engine Room (its pages say noindex themselves)');
+}
+{ // review findings: a slow answer never paints over another section or the sign-in; filters never hide in the background
+  const { ctx, page, db } = await open();
+  await signIn(page);
+  await page.waitForSelector('.apps .app');
+  await page.click('text=1 review waiting');
+  await page.waitForSelector('.rev');
+  ok(await page.inputValue('#revApp') === 'timemaster', 'an app\u2019s "review waiting" opens the reviews of that app');
+  await page.selectOption('#revApp', 'voxpulse');
+  await page.click('#nav button[data-view=apps]'); await page.waitForSelector('.apps .app');
+  await page.click('text=1 review waiting'); await page.waitForSelector('.rev');
+  ok(await page.inputValue('#revApp') === 'timemaster' && /TimeMaster/.test(await page.textContent('.rev')), 'even after the list was filtered to another app');
+
+  await page.fill('#revSearch', 'great');
+  await page.click('.seg >> text=Published'); // within the pause that waits for typing to stop
+  await page.waitForTimeout(500);
+  ok(await page.inputValue('#revSearch') === 'great', 'a search typed just before changing tab stays in the box, never hidden');
+
+  db.reviewsDown = true;
+  await page.click('.seg >> text=Waiting');
+  await page.waitForSelector('text=Try again');
+  db.reviewsDown = false;
+  await page.fill('#revSearch', ''); await page.waitForTimeout(500);
+  ok((await page.locator('.rev').count()) > 0, 'a failed answer offers Try again, and the section recovers');
+
+  db.slowApps = true;
+  await page.click('#nav button[data-view=apps]');
+  await page.click('#nav button[data-view=activity]');
+  await page.waitForTimeout(1300);
+  ok(await page.textContent('main h1') === 'Activity', 'a slow Apps answer never paints over the section you moved to');
+  await page.click('#nav button[data-view=apps]');
+  await page.click('#signout');
+  await page.waitForTimeout(1300);
+  ok(!!(await page.$('form.signin')), 'nor over the sign-in after signing out');
+  db.slowApps = false;
+  await signIn(page);
+  await page.waitForSelector('.apps .app');
+  await page.click('#nav button[data-view=reviews]'); await page.waitForSelector('.rev');
+  ok(await page.inputValue('#revApp') === '' && await page.inputValue('#revSearch') === '', 'signing out clears every search and filter');
+  await ctx.close();
 }
 for (const [copy, want, label] of [
   [null, /No copy has been made yet.*LX_DB_URL.*LX_BACKUP_KEY/, 'Weekly copy: a run that made no copy is not called a copy, and the two missing settings are named'],

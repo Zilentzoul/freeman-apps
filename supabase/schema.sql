@@ -411,17 +411,19 @@ end $$;
 
 create or replace function public.lx_moderate(p_ids bigint[], p_action text) returns int
 language plpgsql security definer set search_path = public as $$
-declare v_who text := lx_need_owner(); v_n int;
+declare v_who text := lx_need_owner(); v_n int; v_app text;
 begin
   if p_ids is null or cardinality(p_ids) not between 1 and 200 then raise exception 'BAD_INPUT: Choose from 1 to 200 reviews.'; end if;
   if p_action not in ('publish', 'hide', 'delete') then raise exception 'BAD_INPUT: Publish, Hide or Delete.'; end if;
+  -- 1.0.3: the change is kept with its app, when the reviews are all of one app
+  select case when count(distinct app_id) = 1 then min(app_id) end into v_app from lx_ratings where id = any(p_ids);
   if p_action = 'delete' then
     delete from lx_ratings where id = any(p_ids);
   else
     update lx_ratings set status = case p_action when 'publish' then 'published' else 'hidden' end where id = any(p_ids);
   end if;
   get diagnostics v_n = row_count;
-  perform lx_log(v_who, 'moderate', null, jsonb_build_object('action', p_action, 'ids', to_jsonb(p_ids), 'count', v_n));
+  perform lx_log(v_who, 'moderate', v_app, jsonb_build_object('action', p_action, 'ids', to_jsonb(p_ids), 'count', v_n));
   return v_n;
 end $$;
 
@@ -616,10 +618,13 @@ begin
   return coalesce((
     select jsonb_agg(jsonb_build_object('at', at, 'who', who, 'action', action, 'app_id', app_id, 'detail', detail)
                      order by at desc, id desc)
-    from (select * from lx_activity x
+    from (select x.* from lx_activity x left join lx_apps a on a.id = x.app_id
           where (v_actions is null or x.action = any(v_actions))
-            and (v_q is null or x.who ilike v_q or x.app_id ilike v_q or x.action ilike v_q or x.detail::text ilike v_q
-                 or exists (select 1 from lx_apps a where a.id = x.app_id and a.name ilike v_q))
+            -- the words as the Engine Room shows them, so what is read on screen can be searched
+            and (v_q is null or concat_ws(' ', case x.action when 'save_app' then 'Saved' when 'order_apps' then 'Changed the order of the apps'
+              when 'set_listed' then case when x.detail->>'listed' = 'true' then 'Showed' else 'Hid' end when 'remove_app' then 'Removed'
+              when 'moderate' then concat_ws(' ', case x.detail->>'action' when 'publish' then 'Published' when 'hide' then 'Hid' else 'Deleted' end, x.detail->>'count', 'reviews of')
+              when 'check_now' then 'Checked version' end, coalesce(x.detail->>'name', a.name, x.app_id), x.app_id, a.name, x.who) ilike v_q)
           order by x.at desc, x.id desc
           limit 30 offset 30 * least(greatest(coalesce(p_page, 0), 0), 10000)) x), '[]'::jsonb);
 end $$;

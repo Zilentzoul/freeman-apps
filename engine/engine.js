@@ -101,6 +101,7 @@
     const d = $('#confirm'); if (d.open) d.close();
     try { await sb.auth.signOut({ scope: 'local' }); } catch { /* signed out anyway */ }
     try { localStorage.removeItem(LAST); } catch { /* fine */ }
+    appQuery = ''; appFilter = 'all'; actQuery = ''; actKind = 'all'; actPage = 0; clearReviews(); revTab = 'pending'; apps = []; view = 'apps';
     session = null; showSignIn(msg);
   }
   ['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => { if (session) touch(); }, { passive: true }));
@@ -197,6 +198,8 @@
   function header(title, text, ...right) {
     return el('div', { class: 'head' }, el('div', { class: 'grow' }, el('h1', { text: title }), text ? el('p', { text }) : null), ...right);
   }
+  // A slow answer must not paint over the sign-in, or over another section opened since.
+  const here = (v) => !!session && view === v;
   function loading() { put(el('p', { class: 'empty', text: 'Loading…' })); }
   function failed(e, retry) {
     if (!session) return;   // the sign-in has ended and its form is showing: leave it there
@@ -223,7 +226,8 @@
     failing: failingApp, removed: (a) => !!a.removed_at };
   async function showApps() {
     loading();
-    try { apps = await rpc('lx_admin_apps'); } catch (e) { return failed(e, showApps); }
+    try { apps = await rpc('lx_admin_apps'); } catch (e) { return here('apps') ? failed(e, showApps) : undefined; }
+    if (!here('apps')) return;
     const pending = apps.reduce((n, a) => n + Number(a.pending || 0), 0);
     const pc = $('#pendingCount'); pc.textContent = pending; pc.classList.toggle('hide', !pending);
     const add = el('button', { class: 'btn gold', type: 'button', onclick: () => go('edit') }, icon('plus'), 'Add an app');
@@ -272,7 +276,7 @@
     const n = Number(a.stars_n || 0);
     facts.append(n ? el('span', {}, el('span', { class: 'stars', 'aria-hidden': 'true', text: starText(a.stars_avg) }), ` ${a.stars_avg} from ${n} rating${n === 1 ? '' : 's'}`)
       : el('span', { text: 'No ratings yet' }));
-    if (Number(a.pending)) facts.append(el('button', { class: 'linkish', type: 'button', text: `${a.pending} review${a.pending == 1 ? '' : 's'} waiting`, onclick: () => go('reviews') }));
+    if (Number(a.pending)) facts.append(el('button', { class: 'linkish', type: 'button', text: `${a.pending} review${a.pending == 1 ? '' : 's'} waiting`, onclick: () => { clearReviews(); revTab = 'pending'; revApp = a.id; go('reviews'); } }));
 
     const acts = el('div', { class: 'acts' });
     const name = a.name;
@@ -295,13 +299,17 @@
         el('p', { class: 'line', text: a.open_url }), facts),
       acts);
   }
+  // Show the new versions once the checks are in, but never while someone is typing in the search.
+  function refreshApps(ms) {
+    setTimeout(() => { if (!here('apps')) return; if (document.activeElement?.id === 'appSearch') refreshApps(5000); else showApps(); }, ms);
+  }
   async function checkNow(a, btn) {
     await busy(btn, async () => {
       btn.textContent = 'Checking…';
       try {
         await rpc('lx_check_now', { p_app: a.id });
         toast(`Asked ${a.name} for its version. The answer shows within a minute.`);
-        setTimeout(() => { if (session && view === 'apps' && document.activeElement?.id !== 'appSearch') showApps(); }, 65000);
+        refreshApps(65000);
       } catch (e) { toast(plain(e), true); }
     });
   }
@@ -465,16 +473,18 @@
   // ── Reviews ──────────────────────────────────────────────────────────────────────────────────────
   let revTab = 'pending', revPage = 0;
   let revApp = '', revStars = '', revQuery = '';
+  const clearReviews = () => { revApp = revStars = revQuery = ''; revPage = 0; };
   // A search box that waits for a pause in typing before asking the database.
-  function searchBox(id, label, placeholder, value, onSearch) {
+  // What was typed is kept at once, so it is never lost by changing tab.
+  function searchBox(id, label, placeholder, value, keep, ask) {
     const input = el('input', { type: 'search', id, placeholder, 'aria-label': label, autocomplete: 'off', spellcheck: 'false', value });
-    let t; input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => onSearch(input.value), 300); });
+    let t; input.addEventListener('input', () => { keep(input.value); clearTimeout(t); t = setTimeout(() => { if (input.isConnected) ask(); }, 300); });
     return el('div', { class: 'searchbox' }, icon('search'), input);
   }
   async function showReviews(tab) {
     if (tab) { revTab = tab; revPage = 0; }
     let appList = apps;
-    if (!appList.length) { try { appList = apps = await rpc('lx_admin_apps'); } catch { appList = []; } if (view !== 'reviews') return; }
+    if (!appList.length) { try { appList = apps = await rpc('lx_admin_apps'); } catch { appList = []; } if (!here('reviews')) return; }
     const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Which reviews' },
       ...[['pending', 'Waiting'], ['published', 'Published'], ['hidden', 'Hidden']].map(([k, t]) =>
         el('button', { type: 'button', 'aria-pressed': String(k === revTab), text: t, onclick: () => showReviews(k) })));
@@ -492,7 +502,7 @@
       let rows;
       try {
         rows = await rpc('lx_reviews_admin', { p_status: revTab, p_page: revPage, p_app: revApp || null, p_stars: revStars ? Number(revStars) : null, p_query: revQuery.trim() || null });
-      } catch (e) { if (mine === asked) box.replaceChildren(el('p', { class: 'err', text: plain(e) })); return; }
+      } catch (e) { if (mine === asked) box.replaceChildren(el('p', { class: 'err', role: 'alert', text: plain(e) }), el('button', { class: 'btn', type: 'button', text: 'Try again', onclick: load })); return; }
       if (mine !== asked) return;
       const narrowed = !!(revApp || revStars || revQuery.trim());
       const list = el('div');
@@ -508,7 +518,7 @@
             revTab !== 'hidden' ? act('hide', 'Hide', '') : null,
             act('delete', 'Delete', 'danger'))));
       }
-      const clear = el('button', { class: 'linkish', type: 'button', text: 'Clear the search', onclick: () => { revApp = revStars = revQuery = ''; revPage = 0; showReviews(); } });
+      const clear = el('button', { class: 'linkish', type: 'button', text: 'Clear the search', onclick: () => { clearReviews(); showReviews(); } });
       const more = el('div', { class: 'row' },
         revPage > 0 ? el('button', { class: 'btn sm', type: 'button', text: 'Newer', onclick: () => { revPage--; load(); } }) : null,
         rows.length === 20 ? el('button', { class: 'btn sm', type: 'button', text: 'Older', onclick: () => { revPage++; load(); } }) : null);
@@ -522,7 +532,7 @@
     put(
       header('Reviews', 'Stars count at once. Review text is shown in the launcher only after you publish it.'),
       seg,
-      el('div', { class: 'tools' }, searchBox('revSearch', 'Search the reviews', 'Search the words or the name', revQuery, (v) => { revQuery = v; revPage = 0; load(); }), appSel, starSel),
+      el('div', { class: 'tools' }, searchBox('revSearch', 'Search the reviews', 'Search the words or the name', revQuery, (v) => { revQuery = v; revPage = 0; }, () => load()), appSel, starSel),
       box);
     await load();
   }
@@ -549,16 +559,17 @@
   // The newest weekly copy itself, not the job: the job also succeeds when it has nothing to copy with.
   async function latestCopy() {
     try {
-      const r = await fetch(`https://api.github.com/repos/${C.repo}/actions/artifacts?name=letxcode-database-copy&per_page=1`, { headers: { Accept: 'application/vnd.github+json' } });
+      const r = await fetch(`https://api.github.com/repos/${C.repo}/actions/artifacts?name=letxcode-database-copy&per_page=10`, { headers: { Accept: 'application/vnd.github+json' } });
       if (!r.ok) return null;
-      return ((await r.json()).artifacts || []).find((a) => !a.expired) || { none: true };
+      return ((await r.json()).artifacts || []).find((a) => !a.expired && a.workflow_run?.head_branch === 'main' && a.workflow_run.head_repository_id === a.workflow_run.repository_id) || { none: true };
     } catch { return null; }
   }
   async function showSystem() {
     loading();
     let s;
-    try { s = await rpc('lx_system'); } catch (e) { return failed(e, showSystem); }
+    try { s = await rpc('lx_system'); } catch (e) { return here('system') ? failed(e, showSystem) : undefined; }
     const [awake, copy] = await Promise.all([workflow('supabase-keep-awake.yml'), latestCopy()]);
+    if (!here('system')) return;
     const row = (state, title, text) => el('li', {}, el('i', { class: `dot ${state}` }), el('b', { text: title }), el('span', { text }));
     const hours = (iso) => iso ? (Date.now() - new Date(iso)) / 3600000 : Infinity;
     const jobs = s.jobs || [];
@@ -591,7 +602,7 @@
   const nameOf = (id) => apps.find((a) => a.id === id)?.name || id;
   const ACTION = {
     save_app: (d, id) => `Saved ${d.name || id}`, order_apps: () => 'Changed the order of the apps', set_listed: (d, id) => `${d.listed ? 'Showed' : 'Hid'} ${nameOf(id)}`,
-    remove_app: (d, id) => `Removed ${nameOf(id)}`, moderate: (d) => `${{ publish: 'Published', hide: 'Hid', delete: 'Deleted' }[d.action] || 'Changed'} ${d.count} review${d.count == 1 ? '' : 's'}`,
+    remove_app: (d, id) => `Removed ${nameOf(id)}`, moderate: (d, id) => `${{ publish: 'Published', hide: 'Hid', delete: 'Deleted' }[d.action] || 'Changed'} ${d.count} review${d.count == 1 ? '' : 's'}${id ? ` of ${nameOf(id)}` : ''}`,
     check_now: (d, id) => `Checked ${nameOf(id)}\u2019s version`,
   };
   let actQuery = '', actKind = 'all';
@@ -607,7 +618,7 @@
       box.replaceChildren(el('p', { class: 'empty', text: 'Loading…' }));
       let rows;
       try { rows = await rpc('lx_activity_list', { p_page: actPage, p_query: actQuery.trim() || null, p_kind: actKind }); }
-      catch (e) { if (mine === asked) box.replaceChildren(el('p', { class: 'err', text: plain(e) })); return; }
+      catch (e) { if (mine === asked) box.replaceChildren(el('p', { class: 'err', role: 'alert', text: plain(e) }), el('button', { class: 'btn', type: 'button', text: 'Try again', onclick: load })); return; }
       if (mine !== asked) return;
       const narrowed = !!actQuery.trim() || actKind !== 'all';
       const list = el('ul', { class: 'acts-list' }, ...rows.map((r) => el('li', {}, el('time', { datetime: r.at, text: when(r.at) }),
@@ -621,7 +632,7 @@
     };
     kind.addEventListener('change', () => { actKind = kind.value; actPage = 0; load(); });
     put(header('Activity', 'Every change made in the Engine Room, newest first.'),
-      el('div', { class: 'tools' }, searchBox('actSearch', 'Search the activity', 'Search by app, change or who made it', actQuery, (v) => { actQuery = v; actPage = 0; load(); }), kind),
+      el('div', { class: 'tools' }, searchBox('actSearch', 'Search the activity', 'Search by app, change or who made it', actQuery, (v) => { actQuery = v; actPage = 0; }, () => load()), kind),
       box);
     await load();
   }

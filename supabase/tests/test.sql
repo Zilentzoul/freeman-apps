@@ -248,6 +248,9 @@ select t_ok(lx_activity_list(1000) = '[]'::jsonb, 'a page past the end is empty'
 select t_ok(jsonb_array_length(lx_activity_list(0, 'newapp')) >= 1 and not exists (select 1 from jsonb_array_elements(lx_activity_list(0, 'newapp')) x where (x::text) not ilike '%newapp%'), 'Activity can be searched: only rows that mention the words');
 select t_ok(jsonb_array_length(lx_activity_list(0, null, 'reviews')) >= 1 and not exists (select 1 from jsonb_array_elements(lx_activity_list(0, null, 'reviews')) x where x->>'action' <> 'moderate'), 'and filtered to review changes');
 select t_ok(not exists (select 1 from jsonb_array_elements(lx_activity_list(0, null, 'apps')) x where x->>'action' not in ('save_app','order_apps','set_listed','remove_app')), 'or to app changes');
+select t_ok(not exists (select 1 from jsonb_array_elements(lx_activity_list(0, 'Removed')) x where x->>'action' <> 'remove_app') and jsonb_array_length(lx_activity_list(0, 'Removed NewApp')) = 1, 'the words shown on screen can be searched: Removed, and Removed with the app''s name');
+select t_ok(jsonb_array_length(lx_activity_list(0, 'Published')) >= 1 and jsonb_array_length(lx_activity_list(0, 'hid')) >= 1 and lx_activity_list(0, 'moderate') = '[]'::jsonb, 'Published and Hid too; the database''s own action names are not');
+select t_ok(exists (select 1 from jsonb_array_elements(lx_activity_list(0, 'VoxPulse', 'reviews')) x where x->>'app_id' = 'voxpulse'), 'a review change is kept with its app, so the app''s name finds it');
 select t_ok(exists (select 1 from jsonb_array_elements(lx_activity_list(0, 'NewApp 2')) x where x->>'action' in ('set_listed','remove_app')), 'an app is found by its name too, on changes that only hold its link name');
 select t_ok(lx_activity_list(0, '100%_') = '[]'::jsonb, 'a search with % or _ in it is taken as plain text');
 select t_err($$select lx_activity_list(0, null, 'everything')$$, 'BAD_INPUT', 'an unknown kind is refused');
