@@ -68,4 +68,6 @@ Steps 1 to 3 were done on 22 December 2026: sign-ups are off, the owner is **ffg
 - **System check:** the database, security on every table, the version checks and when they last ran, apps that did not answer, keep-awake and the weekly copy (from GitHub), and the owners.
 - **Activity:** every change, newest first.
 
-Database 1.0.2 added `lx_activity_list` and `lx_system`, both owner-only. Test: `node scripts/build-web.mjs && node tests/engine-room.mjs` (60 checks against a fake database, at 320–1280 px).
+Database 1.0.2 added `lx_activity_list` and `lx_system`, both owner-only. Test: `node scripts/build-web.mjs && node tests/engine-room.mjs` (123 checks against a fake database, at 320–1920 px).
+
+Database 1.0.3 added search and filters: `lx_reviews_admin` takes an app, a number of stars and words; `lx_activity_list` takes words and a kind (apps, reviews, checks). Words are taken as plain text (`lx_like`). The System check's **Weekly copy** looks for the encrypted copy itself, not the job, because the job also succeeds when its two secrets are missing.

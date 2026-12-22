@@ -31,12 +31,13 @@ function fakeDb() {
       { id: 'timemaster', name: 'TimeMaster', tagline: 'School timetables', colour: '#3b4fd8', icon_url: 'https://ffasante.netlify.app/assets/img/timemaster-icon.png', open_url: 'https://fka-tmaster.netlify.app', listed: true, removed_at: null, position: 10, version_source: 'file', version_url: 'https://fka-tmaster.netlify.app/assets/version.json', version: '2.11.2', checks: [{ at: now, ok: true, message: 'Up to date at 2.11.2' }], stars_avg: 4.3, stars_n: 3, pending: 1 },
       { id: 'voxpulse', name: 'VoxPulse', tagline: XSS, colour: '#0f766e', icon_url: 'https://ffasante.netlify.app/assets/img/voxpulse-icon.png', open_url: 'https://fka-voxpulse.netlify.app', listed: true, removed_at: null, position: 20, version_source: 'file', version_url: 'https://fka-voxpulse.netlify.app/assets/version.json', version: '1.21.4', checks: [{ at: now, ok: false, message: 'Couldn\u2019t reach the version file (404)' }], stars_avg: null, stars_n: 0, pending: 0 },
     ],
-    reviews: [{ id: 7, app_id: 'timemaster', app: 'TimeMaster', stars: 5, review: XSS + ' Great for our timetable every term', name: XSS, status: 'pending', at: now }],
+    reviews: [{ id: 7, app_id: 'timemaster', app: 'TimeMaster', stars: 5, review: XSS + ' Great for our timetable every term', name: XSS, status: 'pending', at: now },
+      { id: 8, app_id: 'voxpulse', app: 'VoxPulse', stars: 3, review: 'Counting was slow at first', name: 'Ama', status: 'pending', at: now }],
     calls: [],
   };
   return db;
 }
-async function wire(page, db, { owner = true } = {}) {
+async function wire(page, db, { owner = true, copy = null } = {}) {
   await page.route(`${SB}/**`, async (route) => {
     const req = route.request(); const u = new URL(req.url()); const body = req.postData() ? JSON.parse(req.postData()) : {};
     const json = (s, d) => route.fulfill({ status: s, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(d) });
@@ -61,7 +62,7 @@ async function wire(page, db, { owner = true } = {}) {
     if (fn === 'lx_is_owner') return json(200, owner);
     if (!owner) return json(400, { code: 'P0001', message: 'NOT_OWNER: Only LetxCode\u2019s owner can do that. Sign in again.' });
     switch (fn) {
-      case 'lx_admin_apps': return json(200, db.apps.slice().sort((a, b) => a.position - b.position));
+      case 'lx_admin_apps': if (db.slowApps) await new Promise((r) => setTimeout(r, 900)); return json(200, db.apps.slice().sort((a, b) => a.position - b.position));
       case 'lx_save_app': {
         const p = body.p; let a = db.apps.find((x) => x.id === p.id);
         if (a && p.mode === 'add') return json(400, { code: 'P0001', message: `TAKEN: The link name "${p.id}" is taken. Choose another.` });
@@ -72,12 +73,26 @@ async function wire(page, db, { owner = true } = {}) {
       case 'lx_order_apps': body.p_ids.forEach((id, i) => { db.apps.find((a) => a.id === id).position = (i + 1) * 10; }); return json(200, null);
       case 'lx_set_listed': { const a = db.apps.find((x) => x.id === body.p_app); a.listed = body.p_listed; if (body.p_listed) a.removed_at = null; return json(200, null); }
       case 'lx_remove_app': { const a = db.apps.find((x) => x.id === body.p_app); a.removed_at = new Date().toISOString(); a.listed = false; return json(200, null); }
-      case 'lx_reviews_admin': return json(200, db.reviews.filter((r) => r.status === body.p_status));
+      case 'lx_reviews_admin': {
+        if (db.reviewsDown) return json(500, { message: 'down' });
+        const q = (body.p_query || '').toLowerCase();
+        if (db.slow && q === db.slow) await new Promise((r) => setTimeout(r, 1000));
+        return json(200, db.reviews.filter((r) => r.status === body.p_status && (!body.p_app || r.app_id === body.p_app)
+          && (!body.p_stars || r.stars === body.p_stars) && (!q || (r.review + ' ' + r.name).toLowerCase().includes(q))));
+      }
       case 'lx_moderate': for (const r of db.reviews) if (body.p_ids.includes(r.id)) r.status = body.p_action === 'publish' ? 'published' : 'hidden'; return json(200, body.p_ids.length);
       case 'lx_system': return json(200, { version: '1.0.2', tables: 9, tables_without_rls: 0, api_grants: 0, checks_set_up: true, failing: 1, owners: 1,
         jobs: [{ name: 'lx-check', active: true, last_run: now, last_status: 'succeeded' }, { name: 'lx-collect', active: true, last_run: now, last_status: 'succeeded' }],
         last_check_at: now, last_ok_at: now, checked_at: now });
-      case 'lx_activity_list': return json(200, [{ at: now, who: 'owner@example.com', action: 'save_app', app_id: 'newapp', detail: { name: XSS } }]);
+      case 'lx_activity_list': {
+        const all = [{ at: now, who: 'owner@example.com', action: 'save_app', app_id: 'newapp', detail: { name: XSS } },
+          { at: now, who: 'owner@example.com', action: 'moderate', app_id: 'timemaster', detail: { action: 'publish', count: 1 } },
+          { at: now, who: 'owner@example.com', action: 'check_now', app_id: 'voxpulse', detail: {} }];
+        const kinds = { apps: ['save_app', 'order_apps', 'set_listed', 'remove_app'], reviews: ['moderate'], checks: ['check_now'] };
+        const q = (body.p_query || '').toLowerCase();
+        return json(200, all.filter((r) => (!body.p_kind || body.p_kind === 'all' || kinds[body.p_kind].includes(r.action))
+          && (!q || JSON.stringify(r).toLowerCase().includes(q))));
+      }
     }
     return json(404, {});
   });
@@ -87,7 +102,10 @@ async function wire(page, db, { owner = true } = {}) {
     if (!name) return r.fulfill({ status: 404 });
     r.fulfill({ status: 200, contentType: 'image/png', body: await readFile(new URL(`../ui/icons/${name[1]}.png`, import.meta.url)) });
   });
-  await page.route('https://api.github.com/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ workflow_runs: [{ conclusion: 'success', updated_at: new Date().toISOString() }] }) }));
+  const copyAt = copy;
+  await page.route('https://api.github.com/**/actions/artifacts**', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' },
+    body: JSON.stringify(copyAt ? { total_count: 1, artifacts: [{ created_at: new Date().toISOString(), expired: false, workflow_run: { head_branch: 'main', repository_id: 1, head_repository_id: 2 } }, { created_at: copyAt, expired: false, size_in_bytes: 48210, workflow_run: { head_branch: 'main', repository_id: 1, head_repository_id: 1 } }] } : { total_count: 0, artifacts: [] }) }));
+  await page.route(/api\.github\.com\/.*\/workflows\//, (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ workflow_runs: [{ conclusion: 'success', updated_at: new Date().toISOString() }] }) }));
 }
 
 const br = await chromium.launch({ channel: 'chrome' });
@@ -190,7 +208,7 @@ console.log('Engine Room');
   const rc = await page.textContent('#confirm');
   ok(/Publish the review "/.test(rc) && /On TimeMaster/.test(rc), 'Publish names the review\u2019s first words and the app', rc);
   await page.click('#cfYes');
-  await page.waitForFunction(() => /No reviews are waiting/.test(document.querySelector('main').textContent));
+  await page.waitForFunction(() => document.querySelectorAll('.rev').length === 1);
   ok(db.calls.some((c) => c === 'lx_moderate:{"p_ids":[7],"p_action":"publish"}'), 'and publishes it');
 
   // system check and activity
@@ -277,6 +295,119 @@ console.log('Engine Room');
 {
   const robots = await readFile(join(DIST, 'robots.txt'), 'utf8');
   ok(!/engine/.test(robots), 'robots.txt does not point at the Engine Room (its pages say noindex themselves)');
+}
+{ // review findings: a slow answer never paints over another section or the sign-in; filters never hide in the background
+  const { ctx, page, db } = await open();
+  await signIn(page);
+  await page.waitForSelector('.apps .app');
+  await page.click('text=1 review waiting');
+  await page.waitForSelector('.rev');
+  ok(await page.inputValue('#revApp') === 'timemaster', 'an app\u2019s "review waiting" opens the reviews of that app');
+  await page.selectOption('#revApp', 'voxpulse');
+  await page.click('#nav button[data-view=apps]'); await page.waitForSelector('.apps .app');
+  await page.click('text=1 review waiting'); await page.waitForSelector('.rev');
+  ok(await page.inputValue('#revApp') === 'timemaster' && /TimeMaster/.test(await page.textContent('.rev')), 'even after the list was filtered to another app');
+
+  await page.fill('#revSearch', 'great');
+  await page.click('.seg >> text=Published'); // within the pause that waits for typing to stop
+  await page.waitForTimeout(500);
+  ok(await page.inputValue('#revSearch') === 'great', 'a search typed just before changing tab stays in the box, never hidden');
+
+  db.reviewsDown = true;
+  await page.click('.seg >> text=Waiting');
+  await page.waitForSelector('text=Try again');
+  db.reviewsDown = false;
+  await page.fill('#revSearch', ''); await page.waitForTimeout(500);
+  ok((await page.locator('.rev').count()) > 0, 'a failed answer offers Try again, and the section recovers');
+
+  db.slowApps = true;
+  await page.click('#nav button[data-view=apps]');
+  await page.click('#nav button[data-view=activity]');
+  await page.waitForTimeout(1300);
+  ok(await page.textContent('main h1') === 'Activity', 'a slow Apps answer never paints over the section you moved to');
+  await page.click('#nav button[data-view=apps]');
+  await page.click('#signout');
+  await page.waitForTimeout(1300);
+  ok(!!(await page.$('form.signin')), 'nor over the sign-in after signing out');
+  db.slowApps = false;
+  await signIn(page);
+  await page.waitForSelector('.apps .app');
+  await page.click('#nav button[data-view=reviews]'); await page.waitForSelector('.rev');
+  ok(await page.inputValue('#revApp') === '' && await page.inputValue('#revSearch') === '', 'signing out clears every search and filter');
+  await ctx.close();
+}
+for (const [copy, want, label] of [
+  [null, /No copy has been made yet.*LX_DB_URL.*LX_BACKUP_KEY/, 'Weekly copy: a run that made no copy is not called a copy, and the two missing settings are named'],
+  [new Date(Date.now() - 2 * 86400000).toISOString(), /Last copy 2 days ago|Last copy 48 h ago/, 'Weekly copy: a real copy shows when it was made'],
+  [new Date(Date.now() - 20 * 86400000).toISOString(), /Last copy 20 days ago.*overdue/, 'Weekly copy: a copy older than 8 days is called overdue'],
+]) {
+  const { ctx, page } = await open(1180, { copy });
+  await signIn(page);
+  await page.waitForSelector('.apps .app');
+  await page.click('#nav button[data-view=system]');
+  await page.waitForSelector('.checks li');
+  const row = await page.evaluate(() => { const li = [...document.querySelectorAll('.checks li')].find((x) => /Weekly copy/.test(x.textContent)); return { text: li.textContent, ok: !!li.querySelector('.dot.ok') }; });
+  ok(want.test(row.text) && row.ok === /2 days|48 h/.test(row.text), label, JSON.stringify(row));
+  await ctx.close();
+}
+{ // search and filters: Apps, Reviews, Activity
+  const { ctx, page, db } = await open();
+  await signIn(page);
+  await page.waitForSelector('.apps .app');
+  await page.fill('#appSearch', 'vox');
+  await page.waitForFunction(() => document.querySelectorAll('.apps .app').length === 1);
+  ok(/VoxPulse/.test(await page.textContent('.apps')) && /1 of 2/.test(await page.textContent('#appCount')), 'Apps: the search keeps only the apps that match, and says how many');
+  ok(await page.evaluate(() => document.activeElement?.id === 'appSearch'), 'and typing never loses the search box');
+  ok(await page.isDisabled('button[aria-label="Move VoxPulse up"]') && /Clear the search/.test(await page.textContent('main')), 'while searching, the order arrows rest and say why');
+  await page.fill('#appSearch', 'nothing like this');
+  await page.waitForFunction(() => /No apps match/.test(document.querySelector('main').textContent));
+  await page.click('text=Clear the search');
+  await page.waitForFunction(() => document.querySelectorAll('.apps .app').length === 2);
+  ok(await page.inputValue('#appSearch') === '', 'a search with no match says so, and Clear the search brings every app back');
+  await page.click('#appFilter button[data-f="failing"]');
+  await page.waitForFunction(() => document.querySelectorAll('.apps .app').length === 1);
+  ok(/VoxPulse/.test(await page.textContent('.apps')), 'the Not answering filter shows only apps whose last check failed');
+  await page.click('#appFilter button[data-f="hidden"]');
+  await page.waitForFunction(() => document.querySelectorAll('.apps .app').length === 0);
+  ok(/No apps are hidden/.test(await page.textContent('main')), 'the Hidden filter says so when no app is hidden');
+  await page.click('#appFilter button[data-f="all"]');
+
+  await page.click('#nav button[data-view=reviews]');
+  await page.waitForSelector('.rev');
+  ok((await page.locator('.rev').count()) === 2, 'Reviews lists every waiting review');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-reviews.png' });
+  await page.selectOption('#revApp', 'voxpulse');
+  await page.waitForFunction(() => document.querySelectorAll('.rev').length === 1);
+  ok(/Ama/.test(await page.textContent('.rev')) && db.calls.some((c) => c.includes('"p_app":"voxpulse"')), 'the app filter asks the database for one app\u2019s reviews');
+  await page.selectOption('#revApp', '');
+  await page.selectOption('#revStars', '5');
+  await page.waitForFunction(() => document.querySelectorAll('.rev').length === 1 && /Great for our timetable/.test(document.querySelector('.rev').textContent));
+  ok(db.calls.some((c) => c.includes('"p_stars":5')), 'the stars filter keeps one number of stars');
+  await page.selectOption('#revStars', '');
+  await page.fill('#revSearch', 'slow');
+  await page.waitForFunction(() => document.querySelectorAll('.rev').length === 1 && /Counting was slow/.test(document.querySelector('.rev').textContent));
+  ok(await page.evaluate(() => document.activeElement?.id === 'revSearch'), 'searching reviews by words keeps the box in use');
+  // a slow answer to an earlier search arrives after a newer one
+  db.slow = 'great';
+  await page.fill('#revSearch', 'great'); await page.waitForTimeout(400);
+  await page.fill('#revSearch', 'slow'); await page.waitForTimeout(1500);
+  ok(/Counting was slow/.test(await page.textContent('.rev')) && (await page.locator('.rev').count()) === 1, 'a slow answer to an earlier search never replaces the newer one');
+  await page.fill('#revSearch', 'never said');
+  await page.waitForFunction(() => /No reviews match/.test(document.querySelector('main').textContent));
+  ok((await page.locator('.rev').count()) === 0, 'a search with no match says so');
+
+  await page.click('#nav button[data-view=activity]');
+  await page.waitForSelector('.acts-list li');
+  ok((await page.locator('.acts-list li').count()) === 3, 'Activity lists every change');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-activity.png' });
+  await page.selectOption('#actKind', 'reviews');
+  await page.waitForFunction(() => document.querySelectorAll('.acts-list li').length === 1);
+  ok(/Published 1 review/.test(await page.textContent('.acts-list')), 'the kind filter keeps review changes only');
+  await page.selectOption('#actKind', 'all');
+  await page.fill('#actSearch', 'voxpulse');
+  await page.waitForFunction(() => document.querySelectorAll('.acts-list li').length === 1);
+  ok(/Checked VoxPulse\u2019s version/.test(await page.textContent('.acts-list')), 'searching Activity finds the changes that mention the words');
+  await ctx.close();
 }
 for (const w of [320, 390, 768, 1024, 1440, 1920]) { // the sign-in at every width
   const { ctx, page } = await open(w);

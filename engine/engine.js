@@ -29,6 +29,7 @@
   const ICONS = {
     up: '<path d="M12 19V5M6 11l6-6 6 6"/>', down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
     plus: '<path d="M12 5v14M5 12h14"/>', back: '<path d="M15 18l-6-6 6-6"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
   };
   function icon(name) {
     const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -100,6 +101,7 @@
     const d = $('#confirm'); if (d.open) d.close();
     try { await sb.auth.signOut({ scope: 'local' }); } catch { /* signed out anyway */ }
     try { localStorage.removeItem(LAST); } catch { /* fine */ }
+    appQuery = ''; appFilter = 'all'; actQuery = ''; actKind = 'all'; actPage = 0; clearReviews(); revTab = 'pending'; apps = []; view = 'apps';
     session = null; showSignIn(msg);
   }
   ['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => { if (session) touch(); }, { passive: true }));
@@ -196,6 +198,8 @@
   function header(title, text, ...right) {
     return el('div', { class: 'head' }, el('div', { class: 'grow' }, el('h1', { text: title }), text ? el('p', { text }) : null), ...right);
   }
+  // A slow answer must not paint over the sign-in, or over another section opened since.
+  const here = (v) => !!session && view === v;
   function loading() { put(el('p', { class: 'empty', text: 'Loading…' })); }
   function failed(e, retry) {
     if (!session) return;   // the sign-in has ended and its form is showing: leave it there
@@ -213,21 +217,52 @@
     } else box.textContent = (a.name || '?').slice(0, 1).toUpperCase();
     return box;
   }
+  // Search and filter stay as they were while you work (they are this page's own, not saved).
+  let appQuery = '', appFilter = 'all';
+  const APP_FILTERS = [['all', 'All'], ['shown', 'Shown'], ['hidden', 'Hidden'], ['failing', 'Not answering'], ['removed', 'Removed']];
+  const NONE = { shown: 'No apps are shown in the launcher.', hidden: 'No apps are hidden.', failing: 'Every app answered its last check.', removed: 'No apps have been removed.' };
+  const failingApp = (a) => { const c = (a.checks || [])[0]; return !a.removed_at && a.version_source !== 'none' && c && !c.ok; };
+  const appIs = { all: () => true, shown: (a) => a.listed && !a.removed_at, hidden: (a) => !a.listed && !a.removed_at,
+    failing: failingApp, removed: (a) => !!a.removed_at };
   async function showApps() {
     loading();
-    try { apps = await rpc('lx_admin_apps'); } catch (e) { return failed(e, showApps); }
+    try { apps = await rpc('lx_admin_apps'); } catch (e) { return here('apps') ? failed(e, showApps) : undefined; }
+    if (!here('apps')) return;
     const pending = apps.reduce((n, a) => n + Number(a.pending || 0), 0);
     const pc = $('#pendingCount'); pc.textContent = pending; pc.classList.toggle('hide', !pending);
     const add = el('button', { class: 'btn gold', type: 'button', onclick: () => go('edit') }, icon('plus'), 'Add an app');
-    const live = apps.filter((a) => !a.removed_at);
-    const list = el('ul', { class: 'apps' });
-    live.forEach((a, i) => list.append(appRow(a, i, live)));
-    const removed = apps.filter((a) => a.removed_at);
-    put(
-      header('Apps', 'Every app in LetxCode Apps, in the order the launcher shows them. Versions are checked every hour.', add),
-      live.length ? list : el('p', { class: 'empty', text: 'No apps yet. Add the first one with its link.' }),
-      removed.length ? el('div', {}, el('h2', { class: 'sub2', text: 'Removed' }), (() => { const u = el('ul', { class: 'apps' }); removed.forEach((a) => u.append(appRow(a, -1, []))); return u; })()) : null,
-    );
+    const search = el('input', { type: 'search', id: 'appSearch', placeholder: 'Search by name, line or address', 'aria-label': 'Search the apps',
+      autocomplete: 'off', spellcheck: 'false', value: appQuery });
+    const seg = el('div', { class: 'seg', id: 'appFilter', role: 'group', 'aria-label': 'Which apps' });
+    const count = el('p', { class: 'count', id: 'appCount', 'aria-live': 'polite' });
+    const box = el('div');
+    const paint = () => {
+      const q = appQuery.trim().toLowerCase();
+      const hit = (a) => !q || [a.name, a.tagline, a.open_url, a.id].some((v) => String(v || '').toLowerCase().includes(q));
+      seg.replaceChildren(...APP_FILTERS.map(([k, t]) => el('button', { type: 'button', 'data-f': k, 'aria-pressed': String(k === appFilter),
+        onclick: () => { appFilter = k; paint(); } }, t, el('span', { class: 'n', text: String(apps.filter(appIs[k]).length) }))));
+      const shown = apps.filter((a) => appIs[appFilter](a) && hit(a));
+      const narrowed = !!q || appFilter !== 'all';
+      count.textContent = narrowed ? `Showing ${shown.length} of ${apps.length} apps` : '';
+      const live = apps.filter((a) => !a.removed_at);
+      const liveShown = shown.filter((a) => !a.removed_at), removed = shown.filter((a) => a.removed_at);
+      const list = el('ul', { class: 'apps' });
+      // The order can only be changed on the full list, so the arrows rest while a search or filter is on.
+      liveShown.forEach((a) => list.append(appRow(a, narrowed ? -1 : live.indexOf(a), narrowed ? [] : live)));
+      const clear = el('button', { class: 'linkish', type: 'button', text: 'Clear the search', onclick: () => { appQuery = ''; appFilter = 'all'; search.value = ''; paint(); search.focus(); } });
+      box.replaceChildren(...[
+        !apps.length ? el('p', { class: 'empty', text: 'No apps yet. Add the first one with its link.' }) : null,
+        apps.length && !shown.length ? el('p', { class: 'empty' }, q ? `No apps match \u201c${appQuery.trim()}\u201d. ` : `${NONE[appFilter]} `, clear) : null,
+        narrowed && liveShown.length ? el('p', { class: 'hint' }, clear, ' to change the order of the apps.') : null,
+        liveShown.length ? list : null,
+        removed.length ? el('div', {}, appFilter === 'removed' ? null : el('h2', { class: 'sub2', text: 'Removed' }),
+          (() => { const u = el('ul', { class: 'apps' }); removed.forEach((a) => u.append(appRow(a, -1, []))); return u; })()) : null,
+      ].filter(Boolean));
+    };
+    search.addEventListener('input', () => { appQuery = search.value; paint(); });
+    put(header('Apps', 'Every app in LetxCode Apps, in the order the launcher shows them. Versions are checked every hour.', add),
+      apps.length ? el('div', { class: 'tools' }, el('div', { class: 'searchbox' }, icon('search'), search), seg, count) : null, box);
+    paint();
   }
   function appRow(a, i, list) {
     const last = (a.checks || [])[0];
@@ -241,7 +276,7 @@
     const n = Number(a.stars_n || 0);
     facts.append(n ? el('span', {}, el('span', { class: 'stars', 'aria-hidden': 'true', text: starText(a.stars_avg) }), ` ${a.stars_avg} from ${n} rating${n === 1 ? '' : 's'}`)
       : el('span', { text: 'No ratings yet' }));
-    if (Number(a.pending)) facts.append(el('button', { class: 'linkish', type: 'button', text: `${a.pending} review${a.pending == 1 ? '' : 's'} waiting`, onclick: () => go('reviews') }));
+    if (Number(a.pending)) facts.append(el('button', { class: 'linkish', type: 'button', text: `${a.pending} review${a.pending == 1 ? '' : 's'} waiting`, onclick: () => { clearReviews(); revTab = 'pending'; revApp = a.id; go('reviews'); } }));
 
     const acts = el('div', { class: 'acts' });
     const name = a.name;
@@ -264,13 +299,17 @@
         el('p', { class: 'line', text: a.open_url }), facts),
       acts);
   }
+  // Show the new versions once the checks are in, but never while someone is typing in the search.
+  function refreshApps(ms) {
+    setTimeout(() => { if (!here('apps')) return; if (document.activeElement?.id === 'appSearch') refreshApps(5000); else showApps(); }, ms);
+  }
   async function checkNow(a, btn) {
     await busy(btn, async () => {
       btn.textContent = 'Checking…';
       try {
         await rpc('lx_check_now', { p_app: a.id });
         toast(`Asked ${a.name} for its version. The answer shows within a minute.`);
-        setTimeout(() => { if (session && view === 'apps') showApps(); }, 65000);
+        refreshApps(65000);
       } catch (e) { toast(plain(e), true); }
     });
   }
@@ -433,35 +472,69 @@
 
   // ── Reviews ──────────────────────────────────────────────────────────────────────────────────────
   let revTab = 'pending', revPage = 0;
+  let revApp = '', revStars = '', revQuery = '';
+  const clearReviews = () => { revApp = revStars = revQuery = ''; revPage = 0; };
+  // A search box that waits for a pause in typing before asking the database.
+  // What was typed is kept at once, so it is never lost by changing tab.
+  function searchBox(id, label, placeholder, value, keep, ask) {
+    const input = el('input', { type: 'search', id, placeholder, 'aria-label': label, autocomplete: 'off', spellcheck: 'false', value });
+    let t; input.addEventListener('input', () => { keep(input.value); clearTimeout(t); t = setTimeout(() => { if (input.isConnected) ask(); }, 300); });
+    return el('div', { class: 'searchbox' }, icon('search'), input);
+  }
   async function showReviews(tab) {
     if (tab) { revTab = tab; revPage = 0; }
-    loading();
-    let rows;
-    try { rows = await rpc('lx_reviews_admin', { p_status: revTab, p_page: revPage }); } catch (e) { return failed(e, () => showReviews()); }
+    let appList = apps;
+    if (!appList.length) { try { appList = apps = await rpc('lx_admin_apps'); } catch { appList = []; } if (!here('reviews')) return; }
     const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Which reviews' },
       ...[['pending', 'Waiting'], ['published', 'Published'], ['hidden', 'Hidden']].map(([k, t]) =>
         el('button', { type: 'button', 'aria-pressed': String(k === revTab), text: t, onclick: () => showReviews(k) })));
-    const list = el('div');
-    for (const r of rows) {
-      const fw = firstWords(r.review) || `${r.stars} stars`;
-      const act = (action, label, cls) => el('button', { class: `btn sm ${cls}`, type: 'button', text: label, onclick: () => moderate([r.id], action, fw, r.app) });
-      list.append(el('article', { class: 'rev' },
-        el('div', { class: 'top2' }, el('span', { class: 'who2', text: r.name || 'Someone' }), el('span', { class: 'stars', 'aria-label': `${r.stars} of 5 stars`, text: starText(r.stars) }),
-          el('span', { text: r.app }), el('span', { text: when(r.at) })),
-        r.review ? el('blockquote', { text: r.review }) : el('p', { class: 'muted', style: { margin: '8px 0 10px' }, text: 'Stars only, no review.' }),
-        el('div', { class: 'row' },
-          revTab !== 'published' ? act('publish', 'Publish', 'white') : null,
-          revTab !== 'hidden' ? act('hide', 'Hide', '') : null,
-          act('delete', 'Delete', 'danger'))));
-    }
-    const more = el('div', { class: 'row' },
-      revPage > 0 ? el('button', { class: 'btn sm', type: 'button', text: 'Newer', onclick: () => { revPage--; showReviews(); } }) : null,
-      rows.length === 20 ? el('button', { class: 'btn sm', type: 'button', text: 'Older', onclick: () => { revPage++; showReviews(); } }) : null);
+    const appSel = el('select', { id: 'revApp', 'aria-label': 'Which app' }, el('option', { value: '', text: 'All apps' }),
+      ...appList.map((a) => el('option', { value: a.id, text: a.name })));
+    appSel.value = revApp;
+    const starSel = el('select', { id: 'revStars', 'aria-label': 'How many stars' }, el('option', { value: '', text: 'Any stars' }),
+      ...[5, 4, 3, 2, 1].map((n) => el('option', { value: String(n), text: `${n} star${n === 1 ? '' : 's'}` })));
+    starSel.value = revStars;
+    const box = el('div', { 'aria-live': 'polite' });
+    let asked = 0; // only the newest answer is shown: a slower, earlier search must not replace it
+    const load = async () => {
+      const mine = ++asked;
+      box.replaceChildren(el('p', { class: 'empty', text: 'Loading…' }));
+      let rows;
+      try {
+        rows = await rpc('lx_reviews_admin', { p_status: revTab, p_page: revPage, p_app: revApp || null, p_stars: revStars ? Number(revStars) : null, p_query: revQuery.trim() || null });
+      } catch (e) { if (mine === asked) box.replaceChildren(el('p', { class: 'err', role: 'alert', text: plain(e) }), el('button', { class: 'btn', type: 'button', text: 'Try again', onclick: load })); return; }
+      if (mine !== asked) return;
+      const narrowed = !!(revApp || revStars || revQuery.trim());
+      const list = el('div');
+      for (const r of rows) {
+        const fw = firstWords(r.review) || `${r.stars} stars`;
+        const act = (action, label, cls) => el('button', { class: `btn sm ${cls}`, type: 'button', text: label, onclick: () => moderate([r.id], action, fw, r.app) });
+        list.append(el('article', { class: 'rev' },
+          el('div', { class: 'top2' }, el('span', { class: 'who2', text: r.name || 'Someone' }), el('span', { class: 'stars', 'aria-label': `${r.stars} of 5 stars`, text: starText(r.stars) }),
+            el('span', { text: r.app }), el('span', { text: when(r.at) })),
+          r.review ? el('blockquote', { text: r.review }) : el('p', { class: 'muted', style: { margin: '8px 0 10px' }, text: 'Stars only, no review.' }),
+          el('div', { class: 'row' },
+            revTab !== 'published' ? act('publish', 'Publish', 'white') : null,
+            revTab !== 'hidden' ? act('hide', 'Hide', '') : null,
+            act('delete', 'Delete', 'danger'))));
+      }
+      const clear = el('button', { class: 'linkish', type: 'button', text: 'Clear the search', onclick: () => { clearReviews(); showReviews(); } });
+      const more = el('div', { class: 'row' },
+        revPage > 0 ? el('button', { class: 'btn sm', type: 'button', text: 'Newer', onclick: () => { revPage--; load(); } }) : null,
+        rows.length === 20 ? el('button', { class: 'btn sm', type: 'button', text: 'Older', onclick: () => { revPage++; load(); } }) : null);
+      box.replaceChildren(...[
+        rows.length ? list : narrowed ? el('p', { class: 'empty' }, 'No reviews match. ', clear)
+          : el('p', { class: 'empty', text: { pending: 'No reviews are waiting.', published: 'No published reviews yet.', hidden: 'No hidden reviews.' }[revTab] }),
+        more]);
+    };
+    appSel.addEventListener('change', () => { revApp = appSel.value; revPage = 0; load(); });
+    starSel.addEventListener('change', () => { revStars = starSel.value; revPage = 0; load(); });
     put(
       header('Reviews', 'Stars count at once. Review text is shown in the launcher only after you publish it.'),
       seg,
-      rows.length ? list : el('p', { class: 'empty', text: { pending: 'No reviews are waiting.', published: 'No published reviews yet.', hidden: 'No hidden reviews.' }[revTab] }),
-      more);
+      el('div', { class: 'tools' }, searchBox('revSearch', 'Search the reviews', 'Search the words or the name', revQuery, (v) => { revQuery = v; revPage = 0; }, () => load()), appSel, starSel),
+      box);
+    await load();
   }
   async function moderate(ids, action, fw, app) {
     const words = { publish: ['Publish', 'It shows in the launcher under the app.'], hide: ['Hide', 'It no longer shows, and its stars stop counting. You can publish it again later.'],
@@ -483,11 +556,20 @@
       return ((await r.json()).workflow_runs || [])[0] || { none: true };
     } catch { return null; }
   }
+  // The newest weekly copy itself, not the job: the job also succeeds when it has nothing to copy with.
+  async function latestCopy() {
+    try {
+      const r = await fetch(`https://api.github.com/repos/${C.repo}/actions/artifacts?name=letxcode-database-copy&per_page=10`, { headers: { Accept: 'application/vnd.github+json' } });
+      if (!r.ok) return null;
+      return ((await r.json()).artifacts || []).find((a) => !a.expired && a.workflow_run?.head_branch === 'main' && a.workflow_run.head_repository_id === a.workflow_run.repository_id) || { none: true };
+    } catch { return null; }
+  }
   async function showSystem() {
     loading();
     let s;
-    try { s = await rpc('lx_system'); } catch (e) { return failed(e, showSystem); }
-    const [awake, copy] = await Promise.all([workflow('supabase-keep-awake.yml'), workflow('supabase-backup.yml')]);
+    try { s = await rpc('lx_system'); } catch (e) { return here('system') ? failed(e, showSystem) : undefined; }
+    const [awake, copy] = await Promise.all([workflow('supabase-keep-awake.yml'), latestCopy()]);
+    if (!here('system')) return;
     const row = (state, title, text) => el('li', {}, el('i', { class: `dot ${state}` }), el('b', { text: title }), el('span', { text }));
     const hours = (iso) => iso ? (Date.now() - new Date(iso)) / 3600000 : Infinity;
     const jobs = s.jobs || [];
@@ -505,9 +587,10 @@
       row(awake == null ? 'warn' : awake.none ? 'warn' : awake.conclusion === 'success' && hours(awake.updated_at) < 72 ? 'ok' : 'bad', 'Kept awake',
         awake == null ? 'GitHub could not be asked just now.' : awake.none ? 'The keep-awake job has not run yet.'
           : `Last touched ${ago(awake.updated_at)}${awake.conclusion === 'success' ? '' : ` (it ${awake.conclusion || 'is running'})`}. Supabase pauses a free project after about a week without visits.`),
-      row(copy == null ? 'warn' : copy.none ? 'warn' : copy.conclusion === 'success' ? 'ok' : 'bad', 'Weekly copy',
-        copy == null ? 'GitHub could not be asked just now.' : copy.none ? 'No weekly copy yet. It starts once the two GitHub secrets are set (see the setup notes).'
-          : `Last ran ${ago(copy.updated_at)}${copy.conclusion === 'success' ? '' : ` (it ${copy.conclusion || 'is running'})`}.`),
+      row(copy == null || copy.none ? 'warn' : hours(copy.created_at) < 8 * 24 ? 'ok' : 'bad', 'Weekly copy',
+        copy == null ? 'GitHub could not be asked just now.'
+          : copy.none ? 'No copy has been made yet. It needs two repository secrets in GitHub: LX_DB_URL and LX_BACKUP_KEY.'
+            : `Last copy ${ago(copy.created_at)}${hours(copy.created_at) < 8 * 24 ? ', encrypted and kept for 90 days.' : '. The weekly copy is overdue: check the Weekly database copy job in GitHub.'}`),
       row('ok', 'Owners', `${s.owners} sign-in${s.owners == 1 ? '' : 's'} can use the Engine Room.`),
     ];
     put(header('System check', `Checked ${when(s.checked_at)}.`, el('button', { class: 'btn', type: 'button', text: 'Check again', onclick: showSystem })),
@@ -516,23 +599,42 @@
 
   // ── Activity ────────────────────────────────────────────────────────────────────────────────────
   let actPage = 0;
+  const nameOf = (id) => apps.find((a) => a.id === id)?.name || id;
   const ACTION = {
-    save_app: (d, id) => `Saved ${d.name || id}`, order_apps: () => 'Changed the order of the apps', set_listed: (d, id) => `${d.listed ? 'Showed' : 'Hid'} ${id}`,
-    remove_app: (d, id) => `Removed ${id}`, moderate: (d) => `${{ publish: 'Published', hide: 'Hid', delete: 'Deleted' }[d.action] || 'Changed'} ${d.count} review${d.count == 1 ? '' : 's'}`,
-    check_now: (d, id) => `Checked ${id}'s version`,
+    save_app: (d, id) => `Saved ${d.name || id}`, order_apps: () => 'Changed the order of the apps', set_listed: (d, id) => `${d.listed ? 'Showed' : 'Hid'} ${nameOf(id)}`,
+    remove_app: (d, id) => `Removed ${nameOf(id)}`, moderate: (d, id) => `${{ publish: 'Published', hide: 'Hid', delete: 'Deleted' }[d.action] || 'Changed'} ${d.count} review${d.count == 1 ? '' : 's'}${id ? ` of ${nameOf(id)}` : ''}`,
+    check_now: (d, id) => `Checked ${nameOf(id)}\u2019s version`,
   };
+  let actQuery = '', actKind = 'all';
   async function showActivity(page) {
     if (page != null) actPage = page;
-    loading();
-    let rows;
-    try { rows = await rpc('lx_activity_list', { p_page: actPage }); } catch (e) { return failed(e, () => showActivity()); }
-    const list = el('ul', { class: 'acts-list' }, ...rows.map((r) => el('li', {}, el('time', { datetime: r.at, text: when(r.at) }),
-      el('div', {}, (ACTION[r.action] || (() => r.action))(r.detail || {}, r.app_id || ''), el('small', { text: r.who })))));
+    const kind = el('select', { id: 'actKind', 'aria-label': 'Which changes' },
+      ...[['all', 'All changes'], ['apps', 'Apps'], ['reviews', 'Reviews'], ['checks', 'Version checks']].map(([v, t]) => el('option', { value: v, text: t })));
+    kind.value = actKind;
+    const box = el('div', { 'aria-live': 'polite' });
+    let asked = 0;
+    const load = async () => {
+      const mine = ++asked;
+      box.replaceChildren(el('p', { class: 'empty', text: 'Loading…' }));
+      let rows;
+      try { rows = await rpc('lx_activity_list', { p_page: actPage, p_query: actQuery.trim() || null, p_kind: actKind }); }
+      catch (e) { if (mine === asked) box.replaceChildren(el('p', { class: 'err', role: 'alert', text: plain(e) }), el('button', { class: 'btn', type: 'button', text: 'Try again', onclick: load })); return; }
+      if (mine !== asked) return;
+      const narrowed = !!actQuery.trim() || actKind !== 'all';
+      const list = el('ul', { class: 'acts-list' }, ...rows.map((r) => el('li', {}, el('time', { datetime: r.at, text: when(r.at) }),
+        el('div', {}, (ACTION[r.action] || (() => r.action))(r.detail || {}, r.app_id || ''), el('small', { text: r.who })))));
+      const clear = el('button', { class: 'linkish', type: 'button', text: 'Clear the search', onclick: () => { actQuery = ''; actKind = 'all'; actPage = 0; showActivity(); } });
+      box.replaceChildren(
+        rows.length ? list : narrowed ? el('p', { class: 'empty' }, 'No changes match. ', clear) : el('p', { class: 'empty', text: 'Nothing changed yet.' }),
+        el('div', { class: 'row', style: { 'margin-top': '12px' } },
+          actPage > 0 ? el('button', { class: 'btn sm', type: 'button', text: 'Newer', onclick: () => { actPage--; load(); } }) : null,
+          rows.length === 30 ? el('button', { class: 'btn sm', type: 'button', text: 'Older', onclick: () => { actPage++; load(); } }) : null));
+    };
+    kind.addEventListener('change', () => { actKind = kind.value; actPage = 0; load(); });
     put(header('Activity', 'Every change made in the Engine Room, newest first.'),
-      rows.length ? list : el('p', { class: 'empty', text: 'Nothing changed yet.' }),
-      el('div', { class: 'row', style: { 'margin-top': '12px' } },
-        actPage > 0 ? el('button', { class: 'btn sm', type: 'button', text: 'Newer', onclick: () => showActivity(actPage - 1) }) : null,
-        rows.length === 30 ? el('button', { class: 'btn sm', type: 'button', text: 'Older', onclick: () => showActivity(actPage + 1) }) : null));
+      el('div', { class: 'tools' }, searchBox('actSearch', 'Search the activity', 'Search by app, change or who made it', actQuery, (v) => { actQuery = v; actPage = 0; }, () => load()), kind),
+      box);
+    await load();
   }
 
   // ── Start ──────────────────────────────────────────────────────────────────────────────────────

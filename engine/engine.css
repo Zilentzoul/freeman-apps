@@ -33,7 +33,7 @@ main{flex:1;min-width:0;padding:22px clamp(14px,3vw,34px) 60px;outline:0}
 
 .head{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .head h1{font:600 26px/1.15 F,Georgia,serif;letter-spacing:-.01em}
-.head p{color:var(--ink-2);font-size:13px;margin-top:4px;max-width:62ch}
+.head p{color:var(--ink-2);font-size:13px;margin-top:4px;max-width:88ch;text-wrap:pretty}
 
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:7px 16px;border-radius:6px;border:1px solid var(--line-2);background:transparent;color:var(--ink);font:600 13px J,sans-serif;cursor:pointer;white-space:nowrap}
 .btn:hover:not(:disabled){border-color:var(--ink-3);background:rgba(255,255,255,.03)}
@@ -112,7 +112,7 @@ body.out main{padding:0}
 label.f{display:block;margin:0 0 14px}
 label.f>span{display:block;font-weight:600;font-size:13px;margin-bottom:5px}
 label.f>small,.hint{display:block;color:var(--ink-3);font-size:12px;margin-top:4px}
-input[type=text],input[type=url],input[type=email],input[type=password],select,textarea{width:100%;min-height:40px;padding:8px 11px;border-radius:6px;border:1px solid var(--line-2);background:var(--bg);color:var(--ink);font:500 14px J,sans-serif}
+input[type=text],input[type=url],input[type=email],input[type=password],input[type=search],select,textarea{width:100%;min-height:40px;padding:8px 11px;border-radius:6px;border:1px solid var(--line-2);background:var(--bg);color:var(--ink);font:500 14px J,sans-serif}
 textarea{min-height:84px;resize:vertical}
 input[type=color]{width:52px;height:40px;padding:2px;border-radius:6px;border:1px solid var(--line-2);background:var(--bg)}
 input::placeholder,textarea::placeholder{color:var(--ink-3)}
@@ -140,8 +140,7 @@ input::placeholder,textarea::placeholder{color:var(--ink-3)}
 
 /* apps */
 .apps{list-style:none;margin:0;padding:0;display:grid;gap:10px}
-.app{position:relative;display:grid;grid-template-columns:auto 1fr;gap:12px 14px;padding:14px 14px 14px 17px;border:1px solid var(--line);border-radius:8px;background:var(--card);overflow:hidden}
-.app::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--c,var(--line-2))}
+.app{position:relative;display:grid;grid-template-columns:auto 1fr;gap:12px 14px;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--card);overflow:hidden}
 .app.off{opacity:.72}
 .ico{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;background:var(--c,#333);color:#fff;font:700 20px F,serif;overflow:hidden}
 .ico img{width:100%;height:100%;object-fit:cover}
@@ -151,7 +150,7 @@ input::placeholder,textarea::placeholder{color:var(--ink-3)}
 .chip{font:600 12px/1 J,sans-serif;padding:4px 8px;border-radius:4px;background:#232832;color:var(--ink-2)}
 .chip.on{background:rgba(74,222,128,.12);color:var(--ok)}
 .chip.off{background:rgba(240,113,103,.12);color:var(--red)}
-.facts{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:8px;font-size:12.5px;color:var(--ink-2)}
+.facts{display:flex;align-items:center;flex-wrap:wrap;gap:6px 18px;margin-top:8px;font-size:12.5px;color:var(--ink-2)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ink-3);margin-right:6px;vertical-align:1px}
 .dot.ok{background:var(--ok)}.dot.bad{background:var(--red)}.dot.warn{background:var(--warn)}
 .facts .bad{color:var(--red)}
@@ -161,8 +160,22 @@ input::placeholder,textarea::placeholder{color:var(--ink-3)}
 .empty{padding:30px 4px;color:var(--ink-2)}
 
 /* reviews */
-.seg{display:inline-flex;border:1px solid var(--line-2);border-radius:8px;overflow:hidden;margin-bottom:14px}
-.seg button{min-height:36px;padding:6px 14px;border:0;background:none;color:var(--ink-2);font:600 13px J,sans-serif;cursor:pointer}
+.seg{display:inline-flex;border:1px solid var(--line-2);border-radius:8px;overflow:hidden;margin-bottom:14px;max-width:100%;overflow-x:auto}
+.seg .n{margin-left:7px;color:var(--ink-3);font-weight:600;font-variant-numeric:tabular-nums}
+.seg button[aria-pressed=true] .n{color:#4a5260}
+/* one arrow for every list, drawn the same in every browser */
+select{appearance:none;padding-right:34px;background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23a3acba' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 11px center}
+/* search and filters above a list */
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;margin:0 0 16px}
+.tools .seg{margin:0}
+.tools select{width:auto;min-width:150px;min-height:40px}
+.searchbox{position:relative;flex:1 1 280px;max-width:460px}
+.searchbox svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--ink-3);pointer-events:none}
+.searchbox input{padding-left:36px;min-height:40px}
+.searchbox input:focus,.tools select:focus{border-color:var(--gold);outline:0;box-shadow:0 0 0 3px rgba(224,162,27,.18)}
+.count{color:var(--ink-3);font-size:12.5px;margin-left:auto;font-variant-numeric:tabular-nums}
+.hint{margin:-4px 0 12px}
+.seg button{min-height:36px;padding:6px 14px;white-space:nowrap;border:0;background:none;color:var(--ink-2);font:600 13px J,sans-serif;cursor:pointer}
 .seg button[aria-pressed=true]{background:var(--ink);color:#0e1013}
 .rev{padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--card);margin-bottom:8px}
 .rev .top2{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline;font-size:12.5px;color:var(--ink-3)}
@@ -193,6 +206,13 @@ dialog.confirm p{color:var(--ink-2);font-size:13.5px;margin-bottom:10px;overflow
 dialog.confirm .row{margin-top:16px}
 
 /* phones: the sections become a bar under the header */
+@media (max-width:759px){
+  .tools .seg{display:flex;flex-wrap:wrap;gap:6px;border:0;border-radius:0;overflow:visible}
+  .tools .seg button{border:1px solid var(--line-2);border-radius:6px;padding:6px 11px}
+  .searchbox{flex-basis:100%;max-width:none}
+  .tools select{flex:1 1 140px;min-width:0}
+  .count{margin-left:0}
+}
 @media (max-width:759px){
   .shell{flex-direction:column}
   .nav{flex-direction:row;width:auto;padding:6px 8px;gap:4px;border-right:0;border-bottom:1px solid var(--line);overflow-x:auto;position:sticky;top:52px;z-index:4}

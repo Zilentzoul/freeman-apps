@@ -40,7 +40,7 @@ select t_ok(public.lx_clean(E'a\u202eb\u0007c', 10) = 'abc', 'cleaning strips di
 select t_ok(public.lx_clean('  abcdef  ', 3) = 'abc', 'and trims and cuts to length');
 select t_ok(public.lx_is_version('2.11.0') and public.lx_is_version('1') and not public.lx_is_version('latest') and not public.lx_is_version('1.2.3.4.5'), 'versions are dotted numbers');
 select t_ok(not public.lx_https('http://x.y') and public.lx_https('https://x.y/a') and not public.lx_https('https://') and not public.lx_https(null), 'only https addresses');
-select t_ok(public.lx_version() = '1.0.2', 'the database reports 1.0.2');
+select t_ok(public.lx_version() = '1.0.3', 'the database reports 1.0.3');
 
 \echo '── 2: the public catalog'
 reset role;
@@ -245,6 +245,27 @@ select t_as('authenticated', null, 'felix@example.com');
 select t_ok(jsonb_array_length(lx_activity_list(0)) between 1 and 30 and (lx_activity_list(0)->0->>'action') is not null, 'Activity lists the changes, newest first, 30 a page');
 select t_ok((lx_activity_list(0)->0->>'at')::timestamptz >= (lx_activity_list(0)->-1->>'at')::timestamptz, 'newest first');
 select t_ok(lx_activity_list(1000) = '[]'::jsonb, 'a page past the end is empty');
+select t_ok(jsonb_array_length(lx_activity_list(0, 'newapp')) >= 1 and not exists (select 1 from jsonb_array_elements(lx_activity_list(0, 'newapp')) x where (x::text) not ilike '%newapp%'), 'Activity can be searched: only rows that mention the words');
+select t_ok(jsonb_array_length(lx_activity_list(0, null, 'reviews')) >= 1 and not exists (select 1 from jsonb_array_elements(lx_activity_list(0, null, 'reviews')) x where x->>'action' <> 'moderate'), 'and filtered to review changes');
+select t_ok(not exists (select 1 from jsonb_array_elements(lx_activity_list(0, null, 'apps')) x where x->>'action' not in ('save_app','order_apps','set_listed','remove_app')), 'or to app changes');
+select t_ok(not exists (select 1 from jsonb_array_elements(lx_activity_list(0, 'Removed')) x where x->>'action' <> 'remove_app') and jsonb_array_length(lx_activity_list(0, 'Removed NewApp')) = 1, 'the words shown on screen can be searched: Removed, and Removed with the app''s name');
+select t_ok(jsonb_array_length(lx_activity_list(0, 'Published')) >= 1 and jsonb_array_length(lx_activity_list(0, 'hid')) >= 1 and lx_activity_list(0, 'moderate') = '[]'::jsonb, 'Published and Hid too; the database''s own action names are not');
+select t_ok(exists (select 1 from jsonb_array_elements(lx_activity_list(0, 'VoxPulse', 'reviews')) x where x->>'app_id' = 'voxpulse'), 'a review change is kept with its app, so the app''s name finds it');
+select t_ok(exists (select 1 from jsonb_array_elements(lx_activity_list(0, 'NewApp 2')) x where x->>'action' in ('set_listed','remove_app')), 'an app is found by its name too, on changes that only hold its link name');
+select t_ok(lx_activity_list(0, '100%_') = '[]'::jsonb, 'a search with % or _ in it is taken as plain text');
+select t_err($$select lx_activity_list(0, null, 'everything')$$, 'BAD_INPUT', 'an unknown kind is refused');
+reset role;
+insert into lx_ratings (app_id, device_hash, stars, review, name, status) values
+  ('voxpulse', 'search-1', 5, 'Results on 100% of screens, fast', 'Ama', 'published'),
+  ('timemaster', 'search-2', 3, 'Easy timetable', 'Kofi', 'published');
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok(jsonb_array_length(lx_reviews_admin('published', 0, 'voxpulse')) >= 1 and not exists (select 1 from jsonb_array_elements(lx_reviews_admin('published', 0, 'voxpulse')) r where r->>'app_id' <> 'voxpulse'), 'Reviews can be filtered to one app');
+select t_ok((select string_agg(r->>'name', ',') from jsonb_array_elements(lx_reviews_admin('published', 0, 'timemaster')) r) = 'Kofi', 'and to another');
+select t_ok((select string_agg(r->>'name', ',') from jsonb_array_elements(lx_reviews_admin('published', 0, null, 5)) r) = 'Ama', 'to a number of stars');
+select t_ok((select string_agg(r->>'name', ',') from jsonb_array_elements(lx_reviews_admin('published', 0, null, null, 'kofi')) r) = 'Kofi', 'by the reviewer''s name');
+select t_ok((select string_agg(r->>'name', ',') from jsonb_array_elements(lx_reviews_admin('published', 0, null, null, '100%')) r) = 'Ama' and lx_reviews_admin('published', 0, null, null, '1_0') = '[]'::jsonb, 'with % and _ taken as plain text');
+select t_ok(lx_reviews_admin('published', 0, null, null, 'no review says this') = '[]'::jsonb, 'and searched by words');
+select t_err($$select lx_reviews_admin('published', 0, null, 9)$$, 'BAD_INPUT', 'stars outside 1 to 5 are refused');
 select t_ok((lx_system()->>'version') = lx_version() and (lx_system()->>'tables')::int = 9 and (lx_system()->>'tables_without_rls')::int = 0 and (lx_system()->>'api_grants')::int = 0, 'the System check counts 9 tables, none without row security, no rights for the public');
 reset role;
 grant select on lx_versions to anon;
