@@ -3,7 +3,7 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
-  const APP_VERSION = '1.1.0';   // the same as version.json, which open pages compare with
+  const APP_VERSION = '1.1.1';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   const sb = window.supabase.createClient(C.url, C.key, {
     auth: { persistSession: true, autoRefreshToken: true, storageKey: 'lx-engine-auth' },
@@ -518,6 +518,8 @@
   // The card, as the launcher will show it, and the one button. Or, when the app is there already, that.
   function showCheck(d) {
     ++addRun;
+    // "LoveToRead: free classic books for…" is too long for a card, so it goes by its name alone
+    if (d.name?.length > 30 && /^.{2,30}?: /.test(d.name)) d = { ...d, name: d.name.split(': ')[0] };
     const there = appAt(d.open_url, d.mirror_url, d.asked);
     if (there) {
       put(header('Add an app', '', backBtn()),

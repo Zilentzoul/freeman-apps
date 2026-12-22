@@ -1,5 +1,8 @@
 # Changelog
 
+## Engine Room 1.1.1 - 2026-12-22
+- When you add an app with a very long title, its card uses just the name before the colon.
+
 ## Engine Room 1.1.0 - 2026-12-22 (the launcher stays at 1.5.1)
 - **Add an app** is now: choose one of your GitHub projects, look at the card, press one button. The address, name, icon, short line, description, kind, colour and version are found for you, and everything else is under More details. Any icon the app has is found, down to its favicon, and checked to be a real picture.
 - A banner drops from the top when a new version of the Engine Room is ready, with **What's new**, **Later** and **Refresh**. A Refresh button is always in the top bar. Neither loses what you are typing without asking.
