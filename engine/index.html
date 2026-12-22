@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="engine.css">
 <script src="config.js" defer></script>
 <script src="vendor/supabase-2.119.2.js" defer></script>
+<script src="qr.js" defer></script>
 <script src="engine.js" defer></script>
 </head>
 <body>
@@ -43,6 +44,13 @@
 
 <p id="say" class="sr" role="status"></p>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<dialog id="qr" class="confirm" aria-labelledby="qrTitle">
+  <h2 id="qrTitle"></h2>
+  <div class="qr" id="qrCode"></div>
+  <p id="qrLink"></p>
+  <div class="row end"><button class="btn ghost" id="qrClose" type="button">Close</button><button class="btn" id="qrCopy" type="button">Copy link</button><button class="btn gold" id="qrSave" type="button">Save picture</button></div>
+</dialog>
 
 <dialog id="confirm" class="confirm">
   <form method="dialog">

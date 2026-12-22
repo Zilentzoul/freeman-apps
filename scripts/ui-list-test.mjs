@@ -2,6 +2,7 @@
 // notes, in the Engine Room's order; an installed app that leaves the list keeps a card, so it can still be opened and
 // uninstalled. Needs Playwright with Chrome.   node scripts/ui-list-test.mjs
 import { chromium } from 'playwright';
+import { readQr } from '../tests/read-qr.mjs';
 import http from 'node:http'; import { readFile } from 'node:fs/promises'; import { join, extname } from 'node:path';
 const UI = new URL('../ui/', import.meta.url).pathname; const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2' };
 const srv = http.createServer(async (q, r) => { const p0 = new URL(q.url, 'http://x').pathname, p = p0 === '/' ? '/index.html' : p0; try { const d = await readFile(join(UI, p)); r.writeHead(200, { 'Content-Type': T[extname(p)] || 'application/octet-stream' }); r.end(d); } catch { r.writeHead(404); r.end(); } });
@@ -36,8 +37,13 @@ const names = p => p.$$eval('.card h3', h => h.map(x => x.textContent));
   ok('with its stars, and nothing said of an app nobody has rated', /4\.6 from 12 ratings/.test(await p.textContent('.card[data-id=sankofa-schools]')) && !/rating/.test(await p.textContent('.card[data-id=timemaster]')));
   await p.click('.card[data-id=sankofa-schools] .more'); await p.click('#menu >> text=Rate Sankofa Schools');
   ok('Rate opens its page in the browser, at the rating', (await p.evaluate(() => window.__calls.find(c => c.startsWith('open_in_browser')))).includes('https://letxcode-apps.netlify.app/#/app/sankofa-schools/rate'));
+  await p.click('.card[data-id=sankofa-schools] .more'); await p.click('#menu >> text=Get Sankofa Schools on a phone'); await p.waitForSelector('#qr[open] .qr svg');
+  ok('Get it on a phone shows a code that opens it there', await readQr(br, await p.locator('#qr .qr').screenshot()) === 'https://letxcode-apps.netlify.app/#/app/sankofa-schools');
+  await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/lx-qr.png' }); await p.click('#q-close');
+  await p.click('#phone'); await p.waitForSelector('#qr[open] .qr svg'); ok('and one at the bottom opens them all', await readQr(br, await p.locator('#qr .qr').screenshot()) === 'https://letxcode-apps.netlify.app/'); await p.click('#q-close');
   await p.click('.card[data-id=sankofa-schools] .primary'); await p.waitForTimeout(300);
   ok('Install hands over its picture, for the Start menu icon', (await p.evaluate(() => window.__calls.find(c => c.startsWith('install:')))).includes('sankofa-icon-512.png'));
+  ok('the bar at the bottom stays on one line', await p.evaluate(() => { const t = [...document.querySelectorAll('.foot > *')].map(e => e.getBoundingClientRect()).filter(r => r.height); return Math.max(...t.map(r => r.top)) < Math.min(...t.map(r => r.bottom)); }));
   await p.selectOption('#sort', 'name'); ok('Name (A-Z) still sorts by name', (await names(p)).join() === 'Sankofa Schools,TimeMaster,VoxPulse');
   await p.evaluate(s => { window.__o.apps = [...window.__o.apps, s]; }, { ...sk, id: 'newest', name: 'Newest' });
   await p.click('#refresh'); await p.waitForTimeout(400);
@@ -62,7 +68,7 @@ for (const source of ['online', 'saved']) {
   const c = await p.$('.card[data-id=gone]');
   ok(`${source}: an installed app that is not on the list keeps its card, with Open and Uninstall`, !!c && !!(await c.$('button[aria-label="Uninstall Gone App"]')) && !!(await c.$('button[aria-label="Open Gone App"]')));
   if (c) { ok(source === 'online' ? 'and says it is no longer offered' : 'and offline it makes no such claim', /No longer offered by LetxCode/.test(await c.textContent()) === (source === 'online'));
-    await c.$eval('.more', b => b.click()); ok('and is not offered for rating', !/Rate Gone/.test(await p.textContent('#menu')));
+    await c.$eval('.more', b => b.click()); ok('and is not offered for rating or for a phone', !/Rate Gone|on a phone/.test(await p.textContent('#menu')));
     ok('with the icon it had', await c.$eval('.icon img', i => i.naturalWidth > 0)); }
   ok('and the count is of the apps on offer', /^1 app$/.test(await p.textContent('#count')), await p.textContent('#count'));
 }

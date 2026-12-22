@@ -15,6 +15,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png" sizes="180x180">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="site.css">
+<script src="qr.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -28,9 +29,11 @@
   <h1>Our apps, on whatever you use</h1>
   <p class="lede" id="lede">Open an app here, or add it to your device so it has its own icon.</p>
   <section class="own" id="own" aria-label="LetxCode Apps itself">
+    <button class="scan hide" id="ownQr" type="button" aria-label="Show a larger QR code of this page"></button>
     <p id="ownText"></p>
     <a class="btn gold hide" id="download" href="https://github.com/Zilentzoul/freeman-apps/releases/latest/download/LetxCodeApps-setup-x64.exe">Download for Windows</a>
     <button class="btn" id="addSelf" type="button">Keep this page as an app</button>
+    <button class="btn ghost" id="shareSelf" type="button">Show QR code</button>
   </section>
   <p class="note hide" id="note" role="status"></p>
   <button class="btn hide" id="again" type="button">Try again</button>
@@ -51,6 +54,15 @@
     <select id="device"><option value="android">Android phone or tablet</option><option value="ios">iPhone or iPad</option><option value="mac">Mac</option><option value="windows">Windows computer</option><option value="linux">Linux or Chromebook</option></select></label>
   <ol></ol>
   <p class="tip"></p>
+</dialog>
+
+<dialog id="qr" aria-labelledby="qrTitle">
+  <div class="dhead"><h2 id="qrTitle"></h2><button class="x" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="qr" id="qrCode"></div>
+  <p class="qrsay">Point a phone’s camera at it and tap the link that appears.</p>
+  <p class="qrlink" id="qrLink"></p>
+  <div class="acts"><button class="btn white" id="qrSave" type="button">Save picture</button><button class="btn" id="qrCopy" type="button">Copy link</button></div>
+  <p class="qrsay" id="qrSay" role="status"></p>
 </dialog>
 
 <dialog id="app" aria-labelledby="apTitle">

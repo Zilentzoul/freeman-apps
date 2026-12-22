@@ -92,6 +92,12 @@ function showNotes(a) {
   $('#news').showModal(); if (!installed[a.id]) markSeen(a);
 }
 
+/* 1.8.0: a QR code that opens an app, or all of them, on a phone. */
+async function showCode(a) {
+  $('#q-title').textContent = a ? `${a.name} on a phone` : 'LetxCode Apps on a phone'; $('#q-link').textContent = LXQR.link(a && a.id); $('#q-code').replaceChildren(); $('#qr').showModal();
+  try { $('#q-code').replaceChildren(await LXQR.svg(LXQR.link(a && a.id), `QR code that opens ${a ? a.name : 'LetxCode Apps'} on a phone`, 'icon.png')); } catch (e) { $('#q-code').textContent = e.message; }
+}
+
 /* The "…" menu of a card: the actions that do not need a button of their own. */
 function openMenu(a, btn, card) {
   const m = $('#menu'), isIn = !!installed[a.id], items = [];
@@ -100,7 +106,7 @@ function openMenu(a, btn, card) {
   for (const l of a.links || []) items.push([l.label, () => act(card, () => invoke('open_app', { id: `${a.id}-${l.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name: `${a.name}: ${l.label}`, url: l.url }), `${l.label} is open in its own window.`)]);
   items.push([`Open ${a.name}'s website in your browser`, () => invoke('open_in_browser', { url: a.open })]);
   if (info[a.id]) items.push([`What's new in ${a.name}`, () => showNotes(a)]);
-  if (!a.gone && apps.some(x => x.id === a.id)) items.push([`Rate ${a.name}`, () => invoke('open_in_browser', { url: `${APPS}/#/app/${encodeURIComponent(a.id)}/rate` })]);   // 1.7.0
+  if (!a.gone && apps.some(x => x.id === a.id)) items.push([`Get ${a.name} on a phone`, () => showCode(a)], [`Rate ${a.name}`, () => invoke('open_in_browser', { url: `${APPS}/#/app/${encodeURIComponent(a.id)}/rate` })]);   // 1.7.0
   if (isIn) items.push([`Uninstall ${a.name}`, () => uninstall(a, card), 'danger']);
   m.replaceChildren(...items.map(([t, fn, cls]) => el('button', { type: 'button', role: 'menuitem', class: cls, onclick: () => { closeMenu(); fn(); } }, t)));
   m.classList.remove('hide');
@@ -264,6 +270,8 @@ $('#sort').value = sort;
 $('#sort').addEventListener('change', e => { sort = e.target.value; keep.set('lx-sort', sort); render(); });
 $('#view-grid').addEventListener('click', () => { view = 'grid'; keep.set('lx-view', view); render(); });
 $('#view-list').addEventListener('click', () => { view = 'list'; keep.set('lx-view', view); render(); });
+$('#phone').addEventListener('click', () => showCode(null));
+$('#q-close').addEventListener('click', () => $('#qr').close());
 $('#site').addEventListener('click', () => invoke('open_in_browser', { url: SITE }));
 $('#talk').addEventListener('click', () => invoke('open_in_browser', { url: SITE + '/#start' }));
 $('#remove-all').addEventListener('click', async () => {

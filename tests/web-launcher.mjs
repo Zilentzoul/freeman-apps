@@ -5,6 +5,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { CSP } from '../scripts/build-web.mjs';
+import { readQr } from './read-qr.mjs';
 const DIST = new URL('../dist/', import.meta.url).pathname;
 const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
 let down = false, slow = 0;
@@ -96,7 +97,27 @@ for (const [dev, want, not] of [['ios', /Safari.*Add to Home Screen/s, /Download
   await page.click('#moreReviews'); await page.waitForFunction(() => document.querySelectorAll('.review').length === 11); ok(!(await page.isVisible('#moreReviews')), 'older reviews come when asked, and the button goes when there are no more');
   db.slow = true; await page.evaluate(() => { location.hash = '#/app/sankofa-schools'; }); await page.waitForTimeout(100); await page.evaluate(() => { location.hash = '#/app/plain'; }); await page.waitForTimeout(1700);
   ok(await page.locator('.review').count() === 10 && /Plain app/.test(await page.textContent('#app h2')), 'a slow answer for one app is never shown under another');
-  await page.goto(BASE + '#/app/not-there'); await page.waitForTimeout(400); ok(!(await page.evaluate(() => document.querySelector('#app').open)), 'an app that is not on the list opens nothing'); await ctx.close();
+  await page.goto(BASE + '#/app/not-there'); await page.waitForTimeout(400); ok(!(await page.evaluate(() => document.querySelector('#app').open)) && /no longer offered/.test(await page.textContent('#note')) && !(await page.isVisible('#again')), 'a printed code for an app since removed says it is no longer offered'); await page.click(card('timemaster') + ' .more'); await page.waitForSelector('#app[open]'); ok(!/no longer/.test(await page.textContent('#note')), 'until something else is opened'); await ctx.close();
+}
+{ // QR codes: from a computer to a phone, and from one phone to another
+  const HOME = 'https://letxcode-apps.netlify.app/';
+  const { ctx, page, errs } = await open('windows', { w: 1200 }); await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://localhost:8153' });
+  await page.waitForSelector('#ownQr svg'); ok(await readQr(br, await page.locator('#ownQr').screenshot()) === HOME, 'on a computer, a code at the top opens this page on a phone');
+  await page.click(card('timemaster') + ' .add'); await page.waitForSelector('#steps[open]'); ok(!(await page.isVisible('#steps .qr')), 'the steps for this computer have no code');
+  await page.selectOption('#device', 'ios'); await page.waitForSelector('#steps .qr svg');
+  ok(await readQr(br, await page.locator('#steps .qr').screenshot()) === HOME + '#/app/timemaster' && /Scan/.test(await page.textContent('#steps ol')), 'choosing a phone there gives a code to scan with it');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/qr-steps.png' });
+  await page.keyboard.press('Escape'); await page.click(card('sankofa-schools') + ' .more'); await page.waitForSelector('#app[open]'); await page.click('#app >> text=Show QR code'); await page.waitForSelector('#qr[open] .qr svg');
+  ok(await readQr(br, await page.locator('#qr .qr').screenshot()) === HOME + '#/app/sankofa-schools' && /Sankofa Schools/.test(await page.textContent('#qr')), 'each app has a code of its own');
+  await page.waitForTimeout(300); if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/qr-app.png' });
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#qrSave')]); const png = await readFile(await dl.path());
+  if (process.env.SHOTS) await (await import('node:fs/promises')).writeFile(process.env.SHOTS + '/qr-saved.png', png);
+  ok(dl.suggestedFilename() === 'Sankofa Schools QR code.png' && await readQr(br, png) === HOME + '#/app/sankofa-schools' && png.readUInt32BE(16) >= 1200, 'it can be saved as a large picture to print or share, and the picture scans', dl.suggestedFilename());
+  await page.click('#qrCopy'); await page.waitForFunction(() => /Copied/.test(document.querySelector('#qrCopy').textContent)); ok(await page.evaluate(() => navigator.clipboard.readText()) === HOME + '#/app/sankofa-schools', 'and the link copied');
+  await page.goBack(); await page.waitForTimeout(300); ok(!(await page.$('dialog[open]')), 'Back closes the code with its app'); ok(!errs.length, 'no errors', errs.join(' | ')); await ctx.close();
+  const p = await open('android'); ok(!(await p.page.isVisible('#ownQr')), 'a phone is not told to scan itself');
+  await p.page.click('#shareSelf'); await p.page.waitForSelector('#qr[open] .qr svg'); ok(await readQr(br, await p.page.locator('#qr .qr').screenshot()) === HOME, 'but can show a code for someone beside you'); await p.page.goBack(); await p.page.waitForTimeout(250); ok(p.page.url().startsWith(BASE) && !(await p.page.$('dialog[open]')), 'and Back closes it, without leaving the page');
+  await p.page.click('#shareSelf'); await p.page.waitForSelector('#qr[open]'); await p.page.click('#qr [data-close]'); await p.page.waitForTimeout(250); ok(!/#/.test(p.page.url()), 'as does the cross'); await p.ctx.close();
 }
 { // installable, offline, and never in the Engine Room's way
   const { ctx, page, db } = await open('android');
@@ -109,6 +130,7 @@ for (const [dev, want, not] of [['ios', /Safari.*Add to Home Screen/s, /Download
   ok(cached.length > 3 && !cached.some((p) => p.startsWith('/engine')), 'its offline copy never holds the Engine Room', cached.join());
   await page.goto(BASE); await page.waitForSelector('.app');
   down = true; db.down = true; await page.reload(); await page.waitForSelector('.app');
+  await page.evaluate(() => { location.hash = '#/app/timemaster'; }); await page.waitForSelector('#app[open]'); await page.click('#app >> text=Show QR code'); await page.waitForSelector('#qr[open] .qr svg'); ok(true, 'codes work with no connection'); await page.goBack(); await page.waitForTimeout(200);
   ok(await page.locator('.app').count() === 3 && /last visit/.test(await page.textContent('#note')), 'with no connection it opens with the list from the last visit, and says so');
   down = false; db.down = false; await page.click('#again'); await page.waitForFunction(() => !/last visit/.test(document.querySelector('#note').textContent)); ok(true, 'and catches up when asked');
   await ctx.close();
@@ -139,9 +161,10 @@ for (const [dev, want, not] of [['ios', /Safari.*Add to Home Screen/s, /Download
 for (const w of [320, 360, 390, 768, 1024, 1440, 1920]) {
   const { ctx, page } = await open(w < 700 ? 'android' : 'windows', { w });
   if (process.env.SHOTS && w === 1440) await page.screenshot({ path: process.env.SHOTS + '/wl-desk.png' });
-  for (const v of ['list', 'steps', 'details']) {
+  for (const v of ['list', 'steps', 'details', 'qr']) {
+    if (v === 'qr') { await page.click('#app >> text=Show QR code'); await page.waitForSelector('#qr[open] .qr svg'); }
     if (v === 'steps') { await page.click(card('timemaster') + ' .add'); await page.waitForSelector('#steps[open]'); } if (v === 'details') { await page.keyboard.press('Escape'); await page.click(card('sankofa-schools') + ' .more'); await page.waitForSelector('#app[open] .review'); }
-    const r = await page.evaluate((v) => { const root = v === 'list' ? document.body : document.querySelector('dialog[open]'); const W = document.documentElement.clientWidth, out = [], small = [];
+    const r = await page.evaluate((v) => { const root = v === 'list' ? document.body : [...document.querySelectorAll('dialog[open]')].pop(); const W = document.documentElement.clientWidth, out = [], small = [];
       for (const e of root.querySelectorAll('*')) { const b = e.getBoundingClientRect(); if (!b.width || e.closest('.sr')) continue; if (b.right > W + 1 || b.left < -1) out.push(e.tagName + '.' + e.className); if (e.matches('a,button,select,label[for^=star],input[type=text],textarea') && b.height < 30) small.push(e.textContent.slice(0, 20) + b.height); }
       return { s: document.documentElement.scrollWidth > W + 1, out: out.slice(0, 3), small: small.slice(0, 3) }; }, v);
     ok(!r.s && !r.out.length && !r.small.length, `${w}px ${v}: nothing past the edge, nothing too small to tap`, JSON.stringify(r));

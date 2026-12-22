@@ -45,7 +45,8 @@
   <span class="mono" id="ver"></span>
   <span class="grow"></span>
   <label class="tick"><input type="checkbox" id="desktop" checked> Desktop icon for each app I install</label>
-  <button class="mono-link" id="site" type="button">LetxCode website</button>
+  <button class="mono-link" id="phone" type="button">On a phone</button>
+  <button class="mono-link" id="site" type="button">Our website</button>
   <button class="mono-link" id="talk" type="button">Request an app</button>
   <button class="mono-link danger" id="remove-all" type="button">Uninstall all apps</button>
 </footer>
@@ -58,6 +59,8 @@
   <h2 id="c-title"></h2><p id="c-text"></p>
   <div class="dlg-actions"><button class="btn ghost" value="no">Keep it</button><button class="btn danger" value="yes" id="c-yes"></button></div>
 </form></dialog>
+<dialog id="qr"><div class="dlg"><h2 id="q-title"></h2><div class="qr" id="q-code"></div><p>Point the phone’s camera at it and tap the link that appears.</p><p class="qlink" id="q-link"></p><div class="dlg-actions"><button class="btn white" id="q-close" type="button">Close</button></div></div></dialog>
+<script src="qr.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

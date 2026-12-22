@@ -3,7 +3,7 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
-  const APP_VERSION = '1.2.1';   // the same as version.json, which open pages compare with
+  const APP_VERSION = '1.3.0';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   const sb = window.supabase.createClient(C.url, C.key, {
     auth: { persistSession: true, autoRefreshToken: true, storageKey: 'lx-engine-auth' },
@@ -100,7 +100,7 @@
     try { if (lastUse - stored() > 15000) localStorage.setItem(LAST, String(lastUse)); } catch { /* private mode: this page only */ }
   }
   async function signOut(msg) {
-    const d = $('#confirm'); if (d.open) d.close();
+    for (const d of [$('#confirm'), $('#qr')]) if (d.open) d.close();
     try { await sb.auth.signOut({ scope: 'local' }); } catch { /* signed out anyway */ }
     try { localStorage.removeItem(LAST); } catch { /* fine */ }
     appQuery = ''; appFilter = 'all'; actQuery = ''; actKind = 'all'; actPage = 0; clearReviews(); revTab = 'pending'; apps = []; view = 'apps'; dirty = false;
@@ -287,6 +287,7 @@
       acts.append(
         el('button', { class: 'btn sm', type: 'button', text: 'Edit', 'aria-label': `Edit ${name}`, onclick: () => go('edit', a) }),
         a.version_source !== 'none' ? el('button', { class: 'btn sm', type: 'button', text: 'Check now', 'aria-label': `Check ${name}'s version now`, onclick: (e) => checkNow(a, e.currentTarget) }) : null,
+        a.listed ? el('button', { class: 'btn sm', type: 'button', text: 'QR code', 'aria-label': `QR code for ${name}`, onclick: () => showCode(a) }) : null,
         el('button', { class: 'icon-btn', type: 'button', 'aria-label': `Move ${name} up`, disabled: i <= 0, onclick: () => move(list, i, -1) }, icon('up')),
         el('button', { class: 'icon-btn', type: 'button', 'aria-label': `Move ${name} down`, disabled: i >= list.length - 1, onclick: () => move(list, i, 1) }, icon('down')),
         el('span', { class: 'grow' }),
@@ -302,6 +303,15 @@
         el('p', { class: 'line', text: a.open_url }), facts),
       acts);
   }
+  // A QR code that opens the app on a phone, to print on a poster or send to a school.
+  let coded = null;
+  async function showCode(a) {
+    coded = a; $('#qrTitle').textContent = `${a.name} on a phone`; $('#qrLink').textContent = LXQR.link(a.id); $('#qrCopy').textContent = 'Copy link'; $('#qrCode').replaceChildren(); $('#qr').showModal();
+    try { $('#qrCode').replaceChildren(await LXQR.svg(LXQR.link(a.id), `QR code that opens ${a.name} on a phone`, '../icon.png')); } catch (e) { toast(e.message, true); }
+  }
+  $('#qrClose').addEventListener('click', () => $('#qr').close());
+  $('#qrSave').addEventListener('click', (e) => busy(e.currentTarget, async () => { try { await LXQR.save(LXQR.link(coded.id), coded.name, '../icon.png'); toast('The picture is saved in your downloads.'); } catch (x) { toast(x.message, true); } }));
+  $('#qrCopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(LXQR.link(coded.id)); $('#qrCopy').textContent = 'Copied'; } catch { toast('Select the link and copy it.', true); } });
   // Show the new versions once the checks are in, but never while someone is typing in the search.
   function refreshApps(ms) {
     setTimeout(() => { if (!here('apps')) return; if (document.activeElement?.id === 'appSearch') refreshApps(5000); else showApps(); }, ms);

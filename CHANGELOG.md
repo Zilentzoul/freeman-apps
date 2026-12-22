@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0] - 2026-12-22
+- **QR codes, from this computer to a phone.** Each app's menu has **Get it on a phone**, and **On a phone** at the bottom opens them all: point a phone's camera at the code and tap the link.
+- The LetxCode Apps page shows a code on computers, in the steps for a phone, and under each app, with **Save picture** (large, with the app's name, ready to print) and **Copy link**. A phone can show a code too, for someone beside you. The codes are made on the device and work without a connection.
+
+## Engine Room 1.3.0 - 2026-12-22
+- A **QR code** for each app shown in the launcher, to save as a picture for a poster or to send to a school.
+
 ## Engine Room 1.2.1 - 2026-12-22
 - An app whose Updates were set to a private GitHub project, or one with no releases, showed "Couldn't reach GitHub (404)" and stayed at an old version, as Sankofa Schools did. Saving now checks this first: it follows the version file on the app's own site when there is one, and otherwise says what to choose.
 

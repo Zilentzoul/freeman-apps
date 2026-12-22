@@ -6,6 +6,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { CSP } from '../scripts/build-web.mjs';
+import { readQr } from './read-qr.mjs';
 
 const DIST = new URL('../dist/', import.meta.url).pathname;
 const TYPES = { '.html': 'text/html', '.json': 'application/json', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.txt': 'text/plain' };
@@ -652,6 +653,18 @@ for (const w of [320, 390, 1440]) { // the banner never hides what is under it o
   // GitHub away: the choice is kept
   db.githubDown = true; await page.click('main form button[type=submit]'); await page.waitForSelector('.apps .app');
   ok(JSON.parse(db.calls.filter((c) => c.startsWith('lx_save_app:')).pop().slice(12)).p.version_source === 'github', 'and when GitHub cannot be asked, your choice is saved as it is');
+  await ctx.close();
+}
+{ // a QR code for each app, to print or share
+  const { ctx, page, errs } = await open();
+  await signIn(page); await page.waitForSelector('.apps .app');
+  await page.click('button[aria-label="QR code for TimeMaster"]'); await page.waitForSelector('#qr[open] .qr svg');
+  ok(await readQr(br, await page.locator('#qr .qr').screenshot()) === 'https://letxcode-apps.netlify.app/#/app/timemaster', 'each app shown in the launcher has a QR code that opens it on a phone');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-qr.png' });
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#qrSave')]);
+  ok(dl.suggestedFilename() === 'TimeMaster QR code.png' && await readQr(br, await readFile(await dl.path())) === 'https://letxcode-apps.netlify.app/#/app/timemaster', 'saved as a picture that scans');
+  await page.click('#qr >> text=Close'); await page.click('text=Hide VoxPulse'); await page.click('#cfYes'); await page.waitForSelector('text=Show VoxPulse');
+  ok(!(await page.$('button[aria-label="QR code for VoxPulse"]')), 'an app people cannot see has none'); ok(!errs.length, 'no errors', errs.join(' | '));
   await ctx.close();
 }
 { // star-only ratings, a line for each connection
