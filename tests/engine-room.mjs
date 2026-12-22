@@ -8,7 +8,7 @@ import { join, extname } from 'node:path';
 import { CSP } from '../scripts/build-web.mjs';
 
 const DIST = new URL('../dist/', import.meta.url).pathname;
-const TYPES = { '.html': 'text/html', '.json': 'application/json', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain' };
+const TYPES = { '.html': 'text/html', '.json': 'application/json', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.txt': 'text/plain' };
 const srv = http.createServer(async (q, r) => {
   let p = new URL(q.url, 'http://x').pathname; if (p.endsWith('/')) p += 'index.html';
   try { const d = await readFile(join(DIST, p)); r.writeHead(200, { 'Content-Type': TYPES[extname(p)] || 'application/octet-stream', 'Content-Security-Policy': CSP }); r.end(d); }
@@ -603,6 +603,23 @@ for (const w of [320, 390, 1440]) { // the banner never hides what is under it o
   await page.reload(); await page.waitForSelector('.apps .app'); await page.clock.runFor(4000);
   ok(!(await page.$('#update')), 'once');
   ok(!errs.length, 'and none of it raises an error', errs.join(' | '));
+  await ctx.close();
+}
+{ // its own icon, in every size a browser, a phone and a desktop ask for
+  const { ctx, page } = await open();
+  const r = await page.evaluate(async () => {
+    const size = async (u) => { const x = await fetch(u); if (!x.ok) return 0; try { return (await createImageBitmap(await x.blob())).width; } catch { return -1; } };
+    const links = [...document.querySelectorAll('link[rel=icon],link[rel=apple-touch-icon]')].map((l) => ({ href: l.getAttribute('href'), says: parseInt(l.sizes.value, 10) || 0 }));
+    for (const l of links) l.real = /svg$/.test(l.href) ? (await fetch(l.href)).ok : await size(l.href);
+    const ml = document.querySelector('link[rel=manifest]'); const m = ml ? await (await fetch(ml.href)).json() : null;
+    const man = []; for (const i of m?.icons || []) man.push({ says: parseInt(i.sizes, 10), real: await size(new URL(i.src, ml.href)), purpose: i.purpose });
+    return { links, name: m?.name, man, touch: await size('/apple-touch-icon.png'), shared: document.querySelector('.top .brand img').getAttribute('src') };
+  });
+  ok(r.links.length >= 4 && r.links.every((l) => l.real === true || l.real === l.says) && r.links.some((l) => l.says === 180), 'the Engine Room has its own icon for the tab and for a phone, each the size it says', JSON.stringify(r.links));
+  ok(r.name === 'LetxCode Engine Room' && r.man.every((i) => i.real === i.says) && [192, 512].every((n) => r.man.some((i) => i.says === n)) && r.man.some((i) => i.purpose === 'maskable'), 'it can be put on a home screen or desktop, with the right picture', JSON.stringify(r.man));
+  const ico = await fetch('http://localhost:8151/favicon.ico');   // Playwright itself turns away this one address
+  ok(ico.status === 200 && r.touch === 180, 'the LetxCode Apps page has one everywhere browsers look too', JSON.stringify(r));
+  ok(!/\.\.\/icon\.png/.test(r.shared), 'and the header shows the Engine Room\u2019s own');
   await ctx.close();
 }
 { // search and filters: Apps, Reviews, Activity
