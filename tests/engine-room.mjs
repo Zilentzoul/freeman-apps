@@ -55,6 +55,7 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
       if (/inside/.test(body.url)) return json(400, { error: 'PRIVATE: That address leads to a private or local network, so it cannot be looked up.' });
       if (/offline|gone/.test(body.url)) return json(400, { error: 'UNREACHABLE: That address did not answer.' });
       if (/fka-tmaster/.test(body.url)) return json(200, { name: 'TimeMaster', tagline: '', colour: null, icon_url: null, open_url: 'https://fka-tmaster.netlify.app/login', version_source: 'none', version: null, notes: [], found: ['page'] });
+      if (/lovetoread/.test(body.url)) return json(200, { name: 'LoveToRead: free classic books for young', tagline: 'Free classic books', colour: null, icon_url: null, open_url: 'https://lovetoread.netlify.app/', version_source: 'none', version: null, notes: [], found: ['page'] });
       if (/half/.test(body.url)) return json(200, { name: 'Half', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
       if (/twin/.test(body.url)) return json(200, { name: 'Twin', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
       if (/somebody-else/.test(body.url)) return json(200, { name: 'Other people', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
@@ -244,6 +245,7 @@ console.log('Engine Room');
   await page.click('button[aria-label="Choose lovetoread"]');
   await page.waitForSelector('.preview');
   ok(db.calls.includes('probe:https://lovetoread.netlify.app') && !db.calls.includes('probe:https://ffasante.netlify.app'), 'an address in its description page is used only when it carries the project\u2019s own name');
+  ok(await page.inputValue('#appName') === 'LoveToRead', 'a long title is shortened to the name before its colon', await page.inputValue('#appName'));
 
   // no address anywhere: one question
   await page.click('text=Choose another project');

@@ -1,7 +1,13 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "date": "2026-12-22",
   "notes": [
+    {
+      "version": "1.1.1",
+      "items": [
+        "When you add an app with a very long title, its card now uses just the name."
+      ]
+    },
     {
       "version": "1.1.0",
       "items": [
