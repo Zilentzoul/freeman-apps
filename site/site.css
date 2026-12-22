@@ -88,6 +88,8 @@ textarea{display:block;resize:vertical}
 .pick input:checked~label{color:var(--gold)}
 .pick input:focus-visible+label{outline:2px solid var(--gold)}
 @media (hover:hover){.pick label:hover,.pick label:hover~label{color:#b98a24}}
+.small{color:var(--ink-3);font-size:13px;margin:-4px 0 14px}
+.send{display:flex;flex-wrap:wrap;gap:8px}
 #rateSay{margin-top:12px;color:var(--ink-2);min-height:1.5em}
 #rateSay.bad{color:var(--red)}
 .bars{max-width:320px;margin-bottom:14px}

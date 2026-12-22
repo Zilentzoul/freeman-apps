@@ -2,7 +2,7 @@
   "name": "LetxCode Apps",
   "short_name": "LetxCode",
   "description": "Every LetxCode app in one place",
-  "id": "./",
+  "id": "/launcher",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

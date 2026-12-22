@@ -7,8 +7,8 @@ import { join, extname } from 'node:path';
 import { CSP } from '../scripts/build-web.mjs';
 const DIST = new URL('../dist/', import.meta.url).pathname;
 const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
-let down = false;
-const srv = http.createServer(async (q, r) => { if (down) return q.socket.destroy(); let p = new URL(q.url, 'http://x').pathname; if (p.endsWith('/')) p += 'index.html';
+let down = false, slow = 0;
+const srv = http.createServer(async (q, r) => { if (down) return q.socket.destroy(); if (slow) await new Promise((x) => setTimeout(x, slow)); let p = new URL(q.url, 'http://x').pathname; if (p.endsWith('/')) p += 'index.html';
   try { const d = await readFile(join(DIST, p)); r.writeHead(200, { 'Content-Type': T[extname(p)] || 'application/octet-stream', 'Content-Security-Policy': CSP }); r.end(d); } catch { r.writeHead(404); r.end(); } });
 await new Promise((res) => srv.listen(8153, res));
 const BASE = 'http://localhost:8153/', SB = 'https://vzxizzehiqqtnurjqzoj.supabase.co', XSS = '<img src=x onerror="window.__pwned=1">';
@@ -100,8 +100,8 @@ for (const [dev, want, not] of [['ios', /Safari.*Add to Home Screen/s, /Download
 }
 { // installable, offline, and never in the Engine Room's way
   const { ctx, page, db } = await open('android');
-  const m = await page.evaluate(async () => { const l = document.querySelector('link[rel=manifest]'); const j = await (await fetch(l.href)).json(); const s = []; for (const i of j.icons) { const b = await createImageBitmap(await (await fetch(new URL(i.src, l.href))).blob()); s.push(b.width === parseInt(i.sizes, 10)); } return { n: j.name, d: j.display, s, big: j.icons.some((i) => i.sizes === '512x512'), mask: j.icons.some((i) => i.purpose === 'maskable') }; });
-  ok(m.n === 'LetxCode Apps' && m.d === 'standalone' && m.s.every(Boolean) && m.big && m.mask, 'the page itself can be added to a phone or computer', JSON.stringify(m));
+  const m = await page.evaluate(async () => { const l = document.querySelector('link[rel=manifest]'); const j = await (await fetch(l.href)).json(); const s = []; for (const i of j.icons) { const b = await createImageBitmap(await (await fetch(new URL(i.src, l.href))).blob()); s.push(b.width === parseInt(i.sizes, 10)); } const e = await (await fetch('/engine/manifest.webmanifest')).json(); const id = (x, at) => new URL(x.id, new URL(x.start_url, new URL(at, location.href)).origin + '/').href; return { apart: id(j, l.href) !== id(e, '/engine/manifest.webmanifest'), n: j.name, d: j.display, s, big: j.icons.some((i) => i.sizes === '512x512'), mask: j.icons.some((i) => i.purpose === 'maskable') }; });
+  ok(m.apart, 'a browser never takes this page and the Engine Room for the same app'); ok(m.n === 'LetxCode Apps' && m.d === 'standalone' && m.s.every(Boolean) && m.big && m.mask, 'the page itself can be added to a phone or computer', JSON.stringify(m));
   await page.evaluate(() => { const e = new Event('beforeinstallprompt', { cancelable: true }); e.prompt = () => { window.__prompted = 1; return Promise.resolve(); }; e.userChoice = Promise.resolve({ outcome: 'accepted' }); window.dispatchEvent(e); });
   await page.click('#addSelf'); await page.waitForTimeout(150); ok(await page.evaluate(() => window.__prompted === 1), 'with one tap where the browser can do it');
   await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForTimeout(500); await page.reload(); await page.waitForSelector('.app');
@@ -113,6 +113,24 @@ for (const [dev, want, not] of [['ios', /Safari.*Add to Home Screen/s, /Download
   down = false; db.down = false; await page.click('#again'); await page.waitForFunction(() => !/last visit/.test(document.querySelector('#note').textContent)); ok(true, 'and catches up when asked');
   await ctx.close();
 }
+{ // an older phone, with none of the newer helpers
+  const { ctx, page } = await open('ios'); await ctx.addInitScript(() => { delete AbortSignal.timeout; delete Crypto.prototype.randomUUID; });
+  await page.reload(); await page.waitForSelector('.app'); await page.click(card('timemaster') + ' .more'); await page.waitForSelector('#app[open]'); await page.click('label[for=star5]'); await page.click('#rateSend');
+  await page.waitForFunction(() => /Thank you/.test(document.querySelector('#rateSay').textContent)); ok(true, 'an older phone sees the apps and can rate them'); await ctx.close(); }
+{ // a slow connection: the kept copy steps in, and with none kept the page waits instead of giving up
+  const { ctx, page } = await open('android'); await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForTimeout(400); slow = 9500;
+  const t = Date.now(); await page.reload({ timeout: 60000 }); await page.waitForSelector('.app', { timeout: 60000 }); ok(await page.locator('.app').count() === 3 && Date.now() - t < 25000, 'with every file taking over 9 seconds, the kept copy opens', String(Date.now() - t));
+  const x = await page.evaluate(async () => { for (const k of await caches.keys()) await caches.delete(k); const r = await fetch('app.js'); return r.ok && (await r.text()).length > 1000; }); ok(x, 'and with nothing kept, the file still arrives'); slow = 0; await ctx.close(); }
+{ // typing is never lost; Back never leaves the wrong sheet; shared computers
+  const { ctx, page } = await open('android'); await page.click(card('timemaster') + ' .more'); await page.waitForSelector('#app[open]');
+  ok(/anyone can see/i.test(await page.textContent('#rate')), 'the form says who can see a review, before it is sent');
+  await page.click('label[for=star3]'); await page.fill('#rateText', 'Half a thought'); await page.fill('#rateName', 'Esi'); await page.mouse.click(5, 5); await page.waitForTimeout(200);
+  if (!(await page.evaluate(() => document.querySelector('#app').open))) await page.click(card('timemaster') + ' .more');
+  await page.waitForSelector('#app[open]'); ok(await page.inputValue('#rateText') === 'Half a thought' && await page.isChecked('#star3'), 'a tap outside never loses what was typed');
+  await page.click('#rateSend'); await page.waitForFunction(() => /Thank you/.test(document.querySelector('#rateSay').textContent));
+  await page.click('text=Someone else is rating'); ok(await page.inputValue('#rateText') === '' && await page.inputValue('#rateName') === '' && !(await page.isChecked('#star3')), 'on a shared computer the next person starts afresh');
+  await page.click('#app .add'); await page.waitForSelector('#steps[open]'); await page.goBack(); await page.waitForTimeout(300);
+  ok(!(await page.$('dialog[open]')), 'Back closes the steps with the app they belong to'); await ctx.close(); }
 { const db = { apps: [] }; const { ctx, page } = await open('android', { db }); ok(/No apps/.test(await page.textContent('.empty')), 'an empty list says so'); await ctx.close(); }
 for (const w of [320, 360, 390, 768, 1024, 1440, 1920]) {
   const { ctx, page } = await open(w < 700 ? 'android' : 'windows', { w });

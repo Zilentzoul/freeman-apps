@@ -240,8 +240,8 @@ dialog.confirm .row{margin-top:16px}
 
 /* phones: the sections become a bar under the header */
 @media (max-width:759px){
-  .tools .seg{display:flex;flex-wrap:wrap;gap:6px;border:0;border-radius:0;overflow:visible}
-  .tools .seg button{border:1px solid var(--line-2);border-radius:6px;padding:6px 11px}
+  .seg{display:flex;flex-wrap:wrap;gap:6px;border:0;border-radius:0;overflow:visible}
+  .seg button{border:1px solid var(--line-2);border-radius:6px;padding:6px 11px}
   .searchbox{flex-basis:100%;max-width:none}
   .tools select{flex:1 1 140px;min-width:0}
   .count{margin-left:0}

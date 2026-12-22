@@ -40,7 +40,7 @@ select t_ok(public.lx_clean(E'a\u202eb\u0007c', 10) = 'abc', 'cleaning strips di
 select t_ok(public.lx_clean('  abcdef  ', 3) = 'abc', 'and trims and cuts to length');
 select t_ok(public.lx_is_version('2.11.0') and public.lx_is_version('1') and not public.lx_is_version('latest') and not public.lx_is_version('1.2.3.4.5'), 'versions are dotted numbers');
 select t_ok(not public.lx_https('http://x.y') and public.lx_https('https://x.y/a') and not public.lx_https('https://') and not public.lx_https(null), 'only https addresses');
-select t_ok(public.lx_version() = '1.1.1', 'the database reports 1.1.1');
+select t_ok(public.lx_version() = '1.1.2', 'the database reports 1.1.2');
 
 \echo '── 2: the public catalog'
 reset role;
@@ -371,4 +371,21 @@ reset role;
 select t_as('anon');
 select t_ok((select bool_and(a ? 'version_url') from jsonb_array_elements(lx_catalog()->'apps') a), 'each app carries the address of its version file, or nothing');
 select t_ok((select count(*) from jsonb_array_elements(lx_catalog()->'apps') a where a ? 'github_repo' or a ? 'listed') = 0, 'and nothing meant only for the Engine Room');
+reset role;
+
+\echo '── star-only ratings: the owner sees them, grouped by connection, and can stop counting them'
+delete from lx_ratings; delete from lx_rate_log; update lx_apps set listed = true, removed_at = null where id in ('voxpulse', 'timemaster');
+select t_as('anon', '41.66.200.9');
+select lx_rate('voxpulse', gen_random_uuid(), 1) from generate_series(1, 12);
+select t_as('anon', '154.160.1.7');
+select lx_rate('voxpulse', gen_random_uuid(), 5); select lx_rate('timemaster', gen_random_uuid(), 4);
+select t_err($$select lx_reviews_admin('stars')$$, 'permission denied', 'the public cannot see them');
+select t_as('authenticated', null, 'felix@example.com');
+create temp table t_st as select r from jsonb_array_elements(lx_reviews_admin('stars', 0, 'voxpulse')) r;
+select t_ok((select count(*) = 2 and max((r->>'n')::int) = 12 from t_st), 'twelve from one connection are one line, with how many');
+select t_ok((select bool_and(r::text !~ 'ip_hash|device') from t_st), 'and nothing that names the connection or the device');
+select t_ok(jsonb_array_length(lx_reviews_admin('stars')) = 3 and jsonb_array_length(lx_reviews_admin('stars', 0, null, 5)) = 1, 'the app and stars filters work here too');
+select t_ok(lx_moderate((select array_agg(x::bigint) from t_st, jsonb_array_elements_text(r->'ids') x where (r->>'n')::int = 12), 'hide') = 12, 'one press stops counting all of them');
+select t_as('anon');
+select t_ok((select (a->>'stars_avg')::numeric = 5.0 and (a->>'stars_n')::int = 1 from jsonb_array_elements(lx_catalog()->'apps') a where a->>'id' = 'voxpulse'), 'and the score is the honest one again');
 reset role;

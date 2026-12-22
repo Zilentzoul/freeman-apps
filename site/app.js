@@ -19,10 +19,13 @@
   const safeUrl = (u) => { try { const x = new URL(u); return x.protocol === 'https:' ? x.href : ''; } catch { return ''; } };
 
   async function call(fn, args = {}) {
-    let r;
-    try { r = await fetch(URL_ + fn, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(args), signal: AbortSignal.timeout(15000) }); }
-    catch { throw new Error('OFFLINE: There is no connection just now. Check it and try again.'); }
-    const d = await r.json().catch(() => null);
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 20000);   // a plain timer: older phones have no AbortSignal.timeout
+    let r, d;
+    try {
+      r = await fetch(URL_ + fn, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(args), signal: stop.signal });
+      d = await r.json().catch((e) => { if (e.name === 'AbortError') throw e; return null; });
+    } catch { throw new Error('OFFLINE: There is no connection just now. Check it and try again.'); }
+    finally { clearTimeout(t); }
     if (!r.ok) throw new Error(String(d?.message || ''));
     return d;
   }
@@ -32,14 +35,14 @@
   // ── This device ──
   const ua = navigator.userAgent;
   const device = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'ios' : /Android/.test(ua) ? 'android' : /Macintosh/.test(ua) ? 'mac' : /Windows/.test(ua) ? 'windows' : 'linux';
-  const THIS = { android: 'phone', ios: /iPad|Macintosh/.test(ua) ? 'iPad' : 'iPhone', mac: 'Mac', windows: 'computer', linux: 'computer' }[device];
+  const THIS = { android: /Mobile/.test(ua) ? 'phone' : 'tablet', ios: /iPad|Macintosh/.test(ua) ? 'iPad' : 'iPhone', mac: 'Mac', windows: 'computer', linux: 'computer' }[device];
   const PLACE = { android: 'phone', ios: THIS === 'iPad' ? 'iPad' : 'iPhone', mac: 'Mac', windows: 'computer', linux: 'computer' };
   const kept = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const CHROME = ['Press ⋮ at the top right, then Cast, save and share, then Install page as app.', 'Press Install.'];
   const STEPS = {
     android: { via: 'Chrome', do: ['Tap ⋮ at the top right.', 'Tap Add to Home screen or Install app, then Install.'], tip: 'If the app opened inside WhatsApp or Facebook, open it in Chrome first.' },
-    ios: { via: 'Safari', do: ['Tap Share, the square with an arrow. If you don\u2019t see it, tap the button beside the address first.', 'Scroll down and tap Add to Home Screen.', 'Leave Open as Web App on, and tap Add.'], tip: 'If the app opened inside WhatsApp or Facebook, open it in Safari first.' },
-    mac: { via: 'Safari', do: ['In the menu bar at the top, press File, then Add to Dock.', 'Press Add.'], tip: 'In Chrome: press ⋮, then Cast, save and share, then Install page as app.' },
+    ios: { via: 'Safari', do: ['Tap Share, the square with an arrow. If you don\u2019t see it, tap the button beside the address first.', 'Scroll down and tap Add to Home Screen.', 'If you see Open as Web App, leave it on. Then tap Add.'], tip: 'If the app opened inside WhatsApp or Facebook, open it in Safari first.' },
+    mac: { via: 'Safari', do: ['In the menu bar at the top, press File, then Add to Dock.', 'Press Add.'], tip: 'Add to Dock needs macOS Sonoma or newer. In Chrome: press ⋮, then Cast, save and share, then Install page as app.' },
     windows: { via: 'Chrome', do: CHROME, tip: 'LetxCode Apps for Windows does this for you: one Install button for each app.' },
     linux: { via: 'Chrome', do: CHROME, tip: 'Some pages also show an install picture at the right of the address bar.' },
   };
@@ -97,9 +100,15 @@
 
   // ── One app: what is new, what people say, and your rating ──
   let shown = 0;
+  function uuid() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    return [...b].map((x, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + x.toString(16).padStart(2, '0')).join('');
+  }
+  const drafts = {};   // what is typed but not sent, kept while this page is open
   function me() {
     let id = store.get('lx-device', '');
-    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) { id = me.id || (me.id = crypto.randomUUID()); store.set('lx-device', id); }
+    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) { id = me.id || (me.id = uuid()); store.set('lx-device', id); }
     return id;
   }
   function review(r) {
@@ -123,22 +132,28 @@
       older.textContent = 'Older reviews';
     };
 
-    const mineWas = store.get('lx-rated', {})[a.id];
+    const rated = store.get('lx-rated', {})[a.id], mineWas = rated, was0 = drafts[a.id] || rated;
     const rs = el('p', { id: 'rateSay', role: 'status' });
     const text = el('textarea', { id: 'rateText', maxlength: 600, rows: 3 }), name = el('input', { type: 'text', id: 'rateName', maxlength: 40, autocomplete: 'given-name' });
-    text.value = mineWas?.review || ''; name.value = mineWas?.name || store.get('lx-name', '');
+    text.value = was0?.review || ''; name.value = was0?.name ?? store.get('lx-name', '');
     const row = el('div', { class: 'row' }), pick = el('fieldset', { class: 'pick' }, el('legend', { text: 'Your stars' }), row);
-    for (const s of [5, 4, 3, 2, 1]) row.append(el('input', { type: 'radio', name: 'stars', id: `star${s}`, value: s, class: 'sr', checked: mineWas?.stars === s }), el('label', { for: `star${s}`, title: `${s} star${s === 1 ? '' : 's'}` }, el('span', { 'aria-hidden': 'true', text: '★' }), el('span', { class: 'sr', text: `${s} star${s === 1 ? '' : 's'}` })));
+    for (const s of [5, 4, 3, 2, 1]) row.append(el('input', { type: 'radio', name: 'stars', id: `star${s}`, value: s, class: 'sr', checked: was0?.stars === s }), el('label', { for: `star${s}`, title: `${s} star${s === 1 ? '' : 's'}` }, el('span', { 'aria-hidden': 'true', text: '★' }), el('span', { class: 'sr', text: `${s} star${s === 1 ? '' : 's'}` })));
     const send = el('button', { class: 'btn gold', id: 'rateSend', type: 'submit', text: mineWas ? 'Change your rating' : 'Send your rating' });
+    const other = el('button', { class: 'btn ghost' + (mineWas || store.get('lx-name', '') ? '' : ' hide'), type: 'button', text: 'Someone else is rating', onclick: () => {
+      for (const k of ['lx-device', 'lx-rated', 'lx-name']) { try { localStorage.removeItem(k); } catch { /* fine */ } } me.id = ''; delete drafts[a.id];
+      form.reset(); for (const i of form.querySelectorAll('input[name=stars]')) i.checked = false; text.value = name.value = ''; rs.textContent = ''; other.classList.add('hide');
+      send.textContent = 'Send your rating'; form.querySelector('h3').textContent = `Rate ${a.name}`; } });
     const form = el('form', { id: 'rate', novalidate: true }, el('h3', { text: mineWas ? 'Change your rating' : `Rate ${a.name}` }), pick,
-      el('label', { class: 'f', for: 'rateText' }, el('span', { text: 'Review (optional)' }), text), el('label', { class: 'f', for: 'rateName' }, el('span', { text: 'Your first name (optional)' }), name), send, rs);
+      el('label', { class: 'f', for: 'rateText' }, el('span', { text: 'Review (optional)' }), text), el('label', { class: 'f', for: 'rateName' }, el('span', { text: 'Your first name (optional)' }), name),
+      el('p', { class: 'small', text: 'Anyone can see your stars, first name and review.' }), el('div', { class: 'send' }, send, other), rs);
+    form.addEventListener('input', () => { drafts[a.id] = { stars: Number(form.querySelector('input[name=stars]:checked')?.value || 0), review: text.value, name: name.value }; });
     form.addEventListener('submit', async (e) => {
       e.preventDefault(); const s = Number(form.querySelector('input[name=stars]:checked')?.value || 0); rs.className = '';
       if (!s) { rs.className = 'bad'; rs.textContent = 'Choose from 1 to 5 stars.'; return; }
       send.disabled = true; rs.textContent = 'Sending…';
       try {
         const d = await call('lx_rate', { p_app: a.id, p_device: me(), p_stars: s, p_review: text.value.trim(), p_name: name.value.trim() });
-        const all = store.get('lx-rated', {}), was = all[a.id]?.stars; all[a.id] = { stars: s, review: text.value.trim(), name: name.value.trim() }; store.set('lx-rated', all); store.set('lx-name', name.value.trim());
+        const all = store.get('lx-rated', {}), was = all[a.id]?.stars; all[a.id] = { stars: s, review: text.value.trim(), name: name.value.trim() }; store.set('lx-rated', all); store.set('lx-name', name.value.trim()); delete drafts[a.id]; other.classList.remove('hide');
         a.stars_avg = d.stars_avg; a.stars_n = d.stars_n; a.breakdown = { ...a.breakdown, [s]: (Number(a.breakdown?.[s]) || 0) + 1 }; if (was) a.breakdown[was] = Math.max(0, a.breakdown[was] - 1);
         paint(); if (!still()) return;
         top.querySelector('.score').replaceWith(score(a)); paintBars(); send.textContent = 'Change your rating';
@@ -161,7 +176,7 @@
     const m = /^#\/app\/([a-z0-9-]+)(\/rate)?$/.exec(location.hash), a = m && apps.find((x) => x.id === m[1]);
     if (a) { from = a.id; showApp(a, !!m[2]); } else { shown++; if ($('#app').open) $('#app').close(); }
   }
-  addEventListener('hashchange', () => { inside = true; route(); });
+  addEventListener('hashchange', () => { inside = true; if ($('#steps').open) $('#steps').close(); route(); });
   $('#app').addEventListener('close', () => {
     shown++;
     const h = location.hash;
