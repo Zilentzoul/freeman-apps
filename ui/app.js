@@ -56,7 +56,8 @@ const openApp = (a, card, extra, keepNew) => { if (!keepNew) markSeen(a); act(ca
 const updateApp = (a, card) => { const v = info[a.id] && info[a.id].version;
   act(card, async () => { await invoke('refresh_app', { id: a.id }); await invoke('open_app', { id: a.id, name: a.name, url: a.open }); markSeen(a); },
     `${a.name} is updated${v ? ' to ' + v : ''} and open in its own window.`); };
-const install = (a, card) => act(card, () => invoke('install', { item: a, desktop: $('#desktop').checked }), `${a.name} is installed. Open it from here or from the Start menu.`);
+// a new install is the newest version, so it never starts out saying Update ready
+const install = (a, card) => act(card, async () => { await invoke('install', { item: a, desktop: $('#desktop').checked }); markSeen(a); }, `${a.name} is installed. Open it from here or from the Start menu.`);
 async function uninstall(a, card) {
   if (await confirmBox(`Uninstall ${a.name}?`, `This removes ${a.name}'s Start menu entry and desktop icon, and signs you out of it on this computer. Your school's data stays safe online.`, `Uninstall ${a.name}`))
     act(card, () => invoke('uninstall', { id: a.id }), `${a.name} is uninstalled.`);

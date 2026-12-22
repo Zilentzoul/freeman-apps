@@ -258,6 +258,23 @@ fn from_database(v: &serde_json::Value) -> Option<Catalog> {
     Some(Catalog { updated: text(v, "checked_at", 10), apps })
 }
 
+/// 1.6.0: an app that moved opens at its new address from the Start menu as well. True when something changed.
+fn follow_addresses(s: &mut State, cat: &Catalog) -> bool {
+    let mut changed = false;
+    for a in &cat.apps {
+        if let Some(r) = s.installed.get_mut(&a.id) {
+            if r.open != a.open || r.mirror != a.mirror { r.open = a.open.clone(); r.mirror = a.mirror.clone(); changed = true; }
+        }
+    }
+    changed
+}
+
+/// 1.6.0: the name an app's shortcut goes by: its own, or with its id when another installed app has the same name.
+fn own_name(s: &State, id: &str, name: &str) -> String {
+    let taken = s.installed.iter().any(|(i, r)| i != id && link_name(&r.name).eq_ignore_ascii_case(&link_name(name)));
+    if taken { format!("{name} ({id})") } else { name.to_string() }
+}
+
 /// 1.6.0: an app's own picture (PNG, JPEG, WebP or a Windows icon) as a Windows icon, in the sizes the Start menu, the
 /// taskbar and the desktop ask for. A picture that is not square is centred, never stretched. None when it cannot be read.
 fn to_ico(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -288,6 +305,8 @@ async fn catalog(app: AppHandle) -> Res<CatalogAnswer> {
     for _ in 0..2 {
         if let Some(cat) = read_list().await {
             if let Ok(d) = data_dir(&app) { let _ = fs::write(d.join("catalog.json"), serde_json::to_vec(&cat).unwrap_or_default()); }
+            let mut s = load_state(&app);
+            if follow_addresses(&mut s, &cat) { let _ = save_state(&app, &s); }
             return Ok(CatalogAnswer { catalog: cat, source: "online" });
         }
     }
@@ -378,12 +397,13 @@ async fn install(app: AppHandle, item: App, desktop: bool) -> Res<()> {
     }
     let icon = ico.exists().then_some(&ico);
     let menu = start_menu_dir().ok_or("The Start menu folder was not found.")?;
-    make_shortcut(&menu.join(link_name(&item.name)), &item.id, &item.name, icon)?;
-    if desktop {
-        if let Some(d) = desktop_dir() { make_shortcut(&d.join(link_name(&item.name)), &item.id, &item.name, icon)?; }
-    }
     let mut s = load_state(&app);
-    s.installed.insert(item.id.clone(), Installed { name: item.name, open: item.open, mirror: item.mirror, desktop, installed: now() });
+    let name = own_name(&s, &item.id, &item.name);
+    make_shortcut(&menu.join(link_name(&name)), &item.id, &name, icon)?;
+    if desktop {
+        if let Some(d) = desktop_dir() { make_shortcut(&d.join(link_name(&name)), &item.id, &name, icon)?; }
+    }
+    s.installed.insert(item.id.clone(), Installed { name, open: item.open, mirror: item.mirror, desktop, installed: now() });
     save_state(&app, &s)
 }
 
@@ -683,6 +703,19 @@ mod tests {
         assert_eq!(to_ico(&ico).unwrap(), ico, "a Windows icon is used as it is");
         assert!(to_ico(b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_none() && to_ico(b"<html>").is_none() && to_ico(&[]).is_none());
         assert!(to_ico(&png(5000, 10)).is_none(), "a picture made to use up memory is refused");
+    }
+    /// 1.6.0: an app moved to a new address in the Engine Room opens there from the Start menu too.
+    #[test] fn an_installed_app_follows_its_address() {
+        let rec = |o: &str| Installed { name: "A".into(), open: o.into(), mirror: String::new(), desktop: true, installed: 1 };
+        let mut s = State::default(); s.installed.insert("aaa".into(), rec("https://old.example")); s.installed.insert("bbb".into(), rec("https://b.example"));
+        let c = from_database(&serde_json::json!({ "apps": [{ "id": "aaa", "name": "A", "open_url": "https://new.example" }] })).unwrap();
+        assert!(follow_addresses(&mut s, &c)); assert_eq!(s.installed["aaa"].open, "https://new.example"); assert_eq!(s.installed["bbb"].open, "https://b.example");
+        assert!(s.installed["aaa"].desktop); assert!(!follow_addresses(&mut s, &c), "nothing to save the second time");
+    }
+    /// 1.6.0: two apps with one name each keep a shortcut of their own.
+    #[test] fn same_name_never_shares_a_shortcut() {
+        let mut s = State::default(); s.installed.insert("quiz".into(), Installed { name: "Quiz".into(), open: "https://q.example".into(), mirror: String::new(), desktop: false, installed: 1 });
+        assert_eq!(own_name(&s, "quiz-2", "quiz"), "quiz (quiz-2)"); assert_eq!(own_name(&s, "quiz", "Quiz"), "Quiz"); assert_eq!(own_name(&s, "notes", "Notes"), "Notes");
     }
     #[test] fn built_in_catalog_parses() { let c: Catalog = serde_json::from_str(BUILT_IN).unwrap(); assert!(c.apps.len() >= 2); assert!(c.apps.iter().all(|a| a.open.starts_with("https://"))); }
 }

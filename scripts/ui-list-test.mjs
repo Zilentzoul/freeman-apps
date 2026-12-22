@@ -48,6 +48,12 @@ const names = p => p.$$eval('.card h3', h => h.map(x => x.textContent));
   const q = await open({ apps: [{ ...sk, version_url: 'https://sankofa-schools.netlify.app/version.json' }], live: { version: '0.9.0', built: '2026-12-22', notes: [] }, installed: { 'sankofa-schools': { name: 'Sankofa Schools', open: sk.open } }, store: { 'lx-seen': { 'sankofa-schools': '0.8.0' } } });
   ok('a version its own site has just published is offered straight away', /Update to 0\.9\.0/.test(await q.textContent('.card .primary')), await q.textContent('.card .primary'));
 }
+{
+  const p = await open({ apps: [{ ...sk, version_url: 'https://sankofa-schools.netlify.app/version.json' }], live: { version: '0.9.0', built: '2026-12-22', notes: [] } });
+  await p.evaluate(o => { window.__o.installed = { 'sankofa-schools': { name: 'Sankofa Schools', open: o } }; }, sk.open);
+  await p.click('.card .primary'); await p.waitForTimeout(400);
+  ok('an app installed a moment ago says Open, not Update', (await p.textContent('.card .primary')) === 'Open', await p.textContent('.card .primary'));
+}
 for (const source of ['online', 'saved']) {
   const p = await open({ apps: [tm], source, installed: { timemaster: { name: 'TimeMaster', open: tm.open }, gone: { name: 'Gone App', open: 'https://gone.example.org' } }, store: { 'lx-known': { gone: { icon: 'icons/voxpulse.png', tagline: 'It was here', colour: '#0f766e' } } } });
   const c = await p.$('.card[data-id=gone]');
