@@ -1,7 +1,14 @@
 # Changelog
 
+## [1.7.0] - 2026-12-22
+- **LetxCode Apps on phones, tablets, Mac and Linux.** The LetxCode Apps page is now the launcher for everything that is not Windows: every app with **Open**, and **Add to phone** with the right steps for the device in hand. The page can be kept as an app itself, and opens without a connection.
+- **Ratings and reviews.** Anyone can give an app 1 to 5 stars and a few words. Stars count at once; LetxCode reads each review before it shows. In the Windows launcher, cards show the stars, and the menu has **Rate**.
+
 ## Engine Room 1.1.3 - 2026-12-22
 - The Engine Room has its own icon: the LetxCode mark in amber on charcoal, like VoxPulse's Engine Room and TimeMaster's Control Room. It shows in the browser tab and when the Engine Room is added to a phone's home screen or a desktop. The LetxCode Apps page has its icon in every size too.
+
+## Engine Room 1.2.0 and database 1.1.2 - 2026-12-22
+- **Stars only**, in Reviews: ratings with no words, one line for each connection, with one button to stop counting them. Before, many one-star ratings from one place could pull an app's score down and the Engine Room showed none of them.
 
 ## [1.6.0] - 2026-12-22
 - **New apps now appear by themselves.** The launcher reads the same list LetxCode keeps in its Engine Room, so an app added there is in every launcher the next time it opens or **Refresh** is pressed. Until now it read a fixed list, and only TimeMaster and VoxPulse ever showed.

@@ -23,7 +23,7 @@ const open = async (opts, w = 980) => {
 };
 const tm = { id: 'timemaster', name: 'TimeMaster', tagline: 'School timetables', colour: '#3b4fd8', icon: 'icons/timemaster.png', open: 'https://fka-tmaster.netlify.app', version_url: '' };
 const vp = { id: 'voxpulse', name: 'VoxPulse', tagline: 'Elections', colour: '#0f766e', icon: 'icons/voxpulse.png', open: 'https://fka-voxpulse.netlify.app', version_url: '' };
-const sk = { id: 'sankofa-schools', name: 'Sankofa Schools', tagline: 'One place for a school\u2019s records', colour: '#1f2a44', icon: 'https://sankofa-schools.netlify.app/brand/sankofa-icon-512.png', open: 'https://sankofa-schools.netlify.app/', version_url: '', info: { version: '0.8.0', built: '', notes: [{ version: '0.8.0', items: ['Results'] }] } };
+const sk = { id: 'sankofa-schools', name: 'Sankofa Schools', tagline: 'One place for a school\u2019s records', colour: '#1f2a44', icon: 'https://sankofa-schools.netlify.app/brand/sankofa-icon-512.png', open: 'https://sankofa-schools.netlify.app/', version_url: '', stars: 4.6, stars_n: 12, info: { version: '0.8.0', built: '', notes: [{ version: '0.8.0', items: ['Results'] }] } };
 const names = p => p.$$eval('.card h3', h => h.map(x => x.textContent));
 {
   const p = await open({ apps: [vp, sk, tm] });
@@ -33,6 +33,9 @@ const names = p => p.$$eval('.card h3', h => h.map(x => x.textContent));
   ok('and its own icon, not a letter', await p.$eval('.card[data-id=sankofa-schools] .icon', i => i.querySelector('img').naturalWidth > 0 && i.querySelector('.letter').classList.contains('hide')));
   ok('no stray null, undefined or NaN', !/null|undefined|NaN|Invalid/.test(await p.evaluate(() => document.body.innerText)));
   await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/lx-list.png' });
+  ok('with its stars, and nothing said of an app nobody has rated', /4\.6 from 12 ratings/.test(await p.textContent('.card[data-id=sankofa-schools]')) && !/rating/.test(await p.textContent('.card[data-id=timemaster]')));
+  await p.click('.card[data-id=sankofa-schools] .more'); await p.click('#menu >> text=Rate Sankofa Schools');
+  ok('Rate opens its page in the browser, at the rating', (await p.evaluate(() => window.__calls.find(c => c.startsWith('open_in_browser')))).includes('https://letxcode-apps.netlify.app/#/app/sankofa-schools/rate'));
   await p.click('.card[data-id=sankofa-schools] .primary'); await p.waitForTimeout(300);
   ok('Install hands over its picture, for the Start menu icon', (await p.evaluate(() => window.__calls.find(c => c.startsWith('install:')))).includes('sankofa-icon-512.png'));
   await p.selectOption('#sort', 'name'); ok('Name (A-Z) still sorts by name', (await names(p)).join() === 'Sankofa Schools,TimeMaster,VoxPulse');
@@ -59,6 +62,7 @@ for (const source of ['online', 'saved']) {
   const c = await p.$('.card[data-id=gone]');
   ok(`${source}: an installed app that is not on the list keeps its card, with Open and Uninstall`, !!c && !!(await c.$('button[aria-label="Uninstall Gone App"]')) && !!(await c.$('button[aria-label="Open Gone App"]')));
   if (c) { ok(source === 'online' ? 'and says it is no longer offered' : 'and offline it makes no such claim', /No longer offered by LetxCode/.test(await c.textContent()) === (source === 'online'));
+    await c.$eval('.more', b => b.click()); ok('and is not offered for rating', !/Rate Gone/.test(await p.textContent('#menu')));
     ok('with the icon it had', await c.$eval('.icon img', i => i.naturalWidth > 0)); }
   ok('and the count is of the apps on offer', /^1 app$/.test(await p.textContent('#count')), await p.textContent('#count'));
 }

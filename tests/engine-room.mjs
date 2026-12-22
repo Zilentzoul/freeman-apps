@@ -87,6 +87,7 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
       case 'lx_remove_app': { const a = db.apps.find((x) => x.id === body.p_app); a.removed_at = new Date().toISOString(); a.listed = false; return json(200, null); }
       case 'lx_reviews_admin': {
         if (db.reviewsDown) return json(500, { message: 'down' });
+        if (body.p_status === 'stars') return json(200, db.starsOnly || []);
         const q = (body.p_query || '').toLowerCase();
         if (db.slow && q === db.slow) await new Promise((r) => setTimeout(r, 1000));
         return json(200, db.reviews.filter((r) => r.status === body.p_status && (!body.p_app || r.app_id === body.p_app)
@@ -620,6 +621,21 @@ for (const w of [320, 390, 1440]) { // the banner never hides what is under it o
   const ico = await fetch('http://localhost:8151/favicon.ico');   // Playwright itself turns away this one address
   ok(ico.status === 200 && r.touch === 180, 'the LetxCode Apps page has one everywhere browsers look too', JSON.stringify(r));
   ok(!/\.\.\/icon\.png/.test(r.shared), 'and the header shows the Engine Room\u2019s own');
+  await ctx.close();
+}
+{ // star-only ratings, a line for each connection
+  const { ctx, page, db } = await open();
+  const now = new Date().toISOString();
+  db.starsOnly = [{ id: 40, ids: Array.from({ length: 12 }, (_, i) => 40 - i), n: 12, app_id: 'voxpulse', app: 'VoxPulse', stars: 1, review: '', name: '', status: 'published', at: now }, { id: 9, ids: [9], n: 1, app_id: 'timemaster', app: 'TimeMaster', stars: 5, review: '', name: '', status: 'published', at: now }];
+  await signIn(page); await page.waitForSelector('.apps .app');
+  await page.click('#nav button[data-view=reviews]'); await page.waitForSelector('.rev');
+  await page.click('.seg >> text=Stars only'); await page.waitForFunction(() => /12 ratings from one connection/.test(document.querySelector('main').textContent));
+  ok((await page.locator('.rev').count()) === 2, 'Reviews has Stars only, and many from one connection are one line');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-stars.png' });
+  await page.click('.rev >> text=Stop counting all 12'); await page.waitForFunction(() => document.querySelector('#confirm').open);
+  ok(/12 ratings/.test(await page.textContent('#confirm')) && /VoxPulse/.test(await page.textContent('#confirm')), 'it asks first, naming the app and how many');
+  await page.click('#cfYes'); await page.waitForFunction(() => /no longer count/.test(document.querySelector('#toast').textContent));
+  ok(db.calls.some((c) => /^lx_moderate:/.test(c) && /"p_action":"hide"/.test(c) && JSON.parse(c.slice(12)).p_ids.length === 12), 'and takes them all out of the score');
   await ctx.close();
 }
 { // search and filters: Apps, Reviews, Activity

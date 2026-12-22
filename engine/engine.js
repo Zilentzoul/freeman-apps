@@ -3,7 +3,7 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
-  const APP_VERSION = '1.1.3';   // the same as version.json, which open pages compare with
+  const APP_VERSION = '1.2.0';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   const sb = window.supabase.createClient(C.url, C.key, {
     auth: { persistSession: true, autoRefreshToken: true, storageKey: 'lx-engine-auth' },
@@ -636,7 +636,7 @@
     let appList = apps;
     if (!appList.length) { try { appList = apps = await rpc('lx_admin_apps'); } catch { appList = []; } if (!here('reviews')) return; }
     const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Which reviews' },
-      ...[['pending', 'Waiting'], ['published', 'Published'], ['hidden', 'Hidden']].map(([k, t]) =>
+      ...[['pending', 'Waiting'], ['published', 'Published'], ['stars', 'Stars only'], ['hidden', 'Hidden']].map(([k, t]) =>
         el('button', { type: 'button', 'aria-pressed': String(k === revTab), text: t, onclick: () => showReviews(k) })));
     const appSel = el('select', { id: 'revApp', 'aria-label': 'Which app' }, el('option', { value: '', text: 'All apps' }),
       ...appList.map((a) => el('option', { value: a.id, text: a.name })));
@@ -656,7 +656,15 @@
       if (mine !== asked) return;
       const narrowed = !!(revApp || revStars || revQuery.trim());
       const list = el('div');
-      for (const r of rows) {
+      if (revTab === 'stars') {
+        for (const r of rows) {
+          const n = Number(r.n) || 1;
+          list.append(el('article', { class: 'rev' },
+            el('div', { class: 'top2' }, el('span', { class: 'who2', text: n > 1 ? `${n} ratings from one connection` : 'One rating' }),
+              el('span', { class: 'stars', 'aria-label': `${r.stars} of 5 stars`, text: starText(r.stars) }), n > 1 ? el('span', { text: `${r.stars} on average` }) : null, el('span', { text: r.app }), el('span', { text: when(r.at) })),
+            el('div', { class: 'row', style: { 'margin-top': '10px' } }, el('button', { class: 'btn sm', type: 'button', text: n > 1 ? `Stop counting all ${n}` : 'Stop counting it', onclick: () => stopCounting(r, n) }))));
+        }
+      } else for (const r of rows) {
         const fw = firstWords(r.review) || `${r.stars} stars`;
         const act = (action, label, cls) => el('button', { class: `btn sm ${cls}`, type: 'button', text: label, onclick: () => moderate([r.id], action, fw, r.app) });
         list.append(el('article', { class: 'rev' },
@@ -674,7 +682,7 @@
         rows.length === 20 ? el('button', { class: 'btn sm', type: 'button', text: 'Older', onclick: () => { revPage++; load(); } }) : null);
       box.replaceChildren(...[
         rows.length ? list : narrowed ? el('p', { class: 'empty' }, 'No reviews match. ', clear)
-          : el('p', { class: 'empty', text: { pending: 'No reviews are waiting.', published: 'No published reviews yet.', hidden: 'No hidden reviews.' }[revTab] }),
+          : el('p', { class: 'empty', text: { pending: 'No reviews are waiting.', published: 'No published reviews yet.', stars: 'No ratings without words yet.', hidden: 'No hidden reviews.' }[revTab] }),
         more]);
     };
     appSel.addEventListener('change', () => { revApp = appSel.value; revPage = 0; load(); });
@@ -685,6 +693,14 @@
       el('div', { class: 'tools' }, searchBox('revSearch', 'Search the reviews', 'Search the words or the name', revQuery, (v) => { revQuery = v; revPage = 0; }, () => load()), appSel, starSel),
       box);
     await load();
+  }
+  // Many ratings from one connection can be a class sharing the school's internet, or one person: the owner decides.
+  async function stopCounting(r, n) {
+    const what = n > 1 ? `${n} ratings` : 'This rating';
+    const ok = await confirmBox({ title: n > 1 ? `Stop counting ${n} ratings?` : 'Stop counting this rating?', yes: n > 1 ? `Stop counting ${n} ratings` : 'Stop counting it',
+      text: `On ${r.app}. ${what} from one connection leave${n > 1 ? '' : 's'} its score.`, more: 'A class sharing the school\u2019s internet looks like one connection too. You can count them again from Hidden, with Publish.' });
+    if (!ok) return;
+    try { await rpc('lx_moderate', { p_ids: r.ids, p_action: 'hide' }); toast(n > 1 ? 'They no longer count.' : 'It no longer counts.'); showReviews(); } catch (e) { toast(plain(e), true); }
   }
   async function moderate(ids, action, fw, app) {
     const words = { publish: ['Publish', 'It shows in the launcher under the app.'], hide: ['Hide', 'It no longer shows, and its stars stop counting. You can publish it again later.'],

@@ -2,22 +2,60 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0e1013">
 <title>LetxCode Apps</title>
-<meta name="description" content="LetxCode Apps installs, opens and updates every LetxCode app (TimeMaster, VoxPulse and the next ones) on Windows.">
+<meta name="description" content="Open every LetxCode app, or add it to your phone, tablet or computer: TimeMaster for school timetables, VoxPulse for school elections, and more.">
+<meta property="og:title" content="LetxCode Apps">
+<meta property="og:description" content="Open every LetxCode app, or add it to your phone, tablet or computer.">
+<meta property="og:image" content="https://letxcode-apps.netlify.app/icons/icon-512.png">
+<meta property="og:type" content="website">
 <link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="icon" href="icon.png" sizes="256x256" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png" sizes="180x180">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="site.css">
+<script src="app.js" defer></script>
 </head>
 <body>
-<main>
-  <img src="icon.png" alt="" width="64" height="64">
-  <h1>LetxCode Apps</h1>
-  <p>One app that installs, opens and updates every LetxCode app: TimeMaster, VoxPulse and the next ones.</p>
-  <p><a class="btn" href="https://github.com/Zilentzoul/freeman-apps/releases/latest/download/LetxCodeApps-setup-x64.exe">Download for Windows</a></p>
-  <p class="soon">The version for phones, Mac and Linux opens here soon.</p>
+<header class="top">
+  <img src="icon.png" alt="" width="28" height="28">
+  <span class="word">LetxCode</span><span class="sub">Apps</span>
+  <span class="grow"></span>
+  <a class="btn ghost" href="https://letxcode.netlify.app" rel="noopener">Our website</a>
+</header>
+<main id="main">
+  <h1>Our apps, on whatever you use</h1>
+  <p class="lede" id="lede">Open an app here, or add it to your device so it has its own icon.</p>
+  <section class="own" id="own" aria-label="LetxCode Apps itself">
+    <p id="ownText"></p>
+    <a class="btn gold hide" id="download" href="https://github.com/Zilentzoul/freeman-apps/releases/latest/download/LetxCodeApps-setup-x64.exe">Download for Windows</a>
+    <button class="btn" id="addSelf" type="button">Keep this page as an app</button>
+  </section>
+  <p class="note hide" id="note" role="status"></p>
+  <button class="btn hide" id="again" type="button">Try again</button>
+  <ul class="apps" id="apps" aria-busy="true"></ul>
+  <noscript>
+    <ul class="plain">
+      <li><a href="https://fka-tmaster.netlify.app">TimeMaster</a>: school timetables</li>
+      <li><a href="https://fka-voxpulse.netlify.app">VoxPulse</a>: online school elections</li>
+      <li><a href="https://sankofa-schools.netlify.app">Sankofa Schools</a>: a school's records, staff and learners</li>
+      <li><a href="https://github.com/Zilentzoul/freeman-apps/releases/latest/download/LetxCodeApps-setup-x64.exe">LetxCode Apps for Windows</a></li>
+    </ul>
+  </noscript>
 </main>
+
+<dialog id="steps" aria-labelledby="stTitle">
+  <div class="dhead"><h2 id="stTitle"></h2><button class="x" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <label class="f" for="device"><span>I am using</span>
+    <select id="device"><option value="android">Android phone or tablet</option><option value="ios">iPhone or iPad</option><option value="mac">Mac</option><option value="windows">Windows computer</option><option value="linux">Linux or Chromebook</option></select></label>
+  <ol></ol>
+  <p class="tip"></p>
+</dialog>
+
+<dialog id="app" aria-labelledby="apTitle">
+  <div class="dhead"><h2 id="apTitle"></h2><button class="x" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div id="apBody"></div>
+</dialog>
 </body>
 </html>

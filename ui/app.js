@@ -2,7 +2,7 @@
 // 1.4.0: a grid of cards (or a list), search and sort, each app's live version and what changed since you last looked.
 const { invoke } = window.__TAURI__.core;
 const $ = s => document.querySelector(s);
-const SITE = 'https://letxcode.netlify.app';
+const SITE = 'https://letxcode.netlify.app', APPS = 'https://letxcode-apps.netlify.app';
 let apps = [], installed = {}, busy = false, checkedAt = 0, online = false;
 const info = {};   // id -> { version, built, notes } from the app's own version.json
 
@@ -100,6 +100,7 @@ function openMenu(a, btn, card) {
   for (const l of a.links || []) items.push([l.label, () => act(card, () => invoke('open_app', { id: `${a.id}-${l.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name: `${a.name}: ${l.label}`, url: l.url }), `${l.label} is open in its own window.`)]);
   items.push([`Open ${a.name}'s website in your browser`, () => invoke('open_in_browser', { url: a.open })]);
   if (info[a.id]) items.push([`What's new in ${a.name}`, () => showNotes(a)]);
+  if (!a.gone && apps.some(x => x.id === a.id)) items.push([`Rate ${a.name}`, () => invoke('open_in_browser', { url: `${APPS}/#/app/${encodeURIComponent(a.id)}/rate` })]);   // 1.7.0
   if (isIn) items.push([`Uninstall ${a.name}`, () => uninstall(a, card), 'danger']);
   m.replaceChildren(...items.map(([t, fn, cls]) => el('button', { type: 'button', role: 'menuitem', class: cls, onclick: () => { closeMenu(); fn(); } }, t)));
   m.classList.remove('hide');
@@ -136,6 +137,7 @@ function card(a) {
       el('p', { class: 'tagline' }, a.tagline || ''))),
     el('span', { class: 'chip' + (isIn ? ' on' : '') }, isIn ? 'Installed' : 'Not installed'),
     ...(a.gone ? [el('p', { class: 'offlist' }, 'No longer offered by LetxCode. It still opens here while its website is up.')] : []),
+    ...(a.stars && a.stars_n ? [el('p', { class: 'rated' }, el('span', { class: 'star', 'aria-hidden': 'true' }, '★'), ` ${a.stars} from ${a.stars_n} rating${a.stars_n === 1 ? '' : 's'}`)] : []),
     el('p', { class: 'desc' }, ''),
     el('p', { class: 'msg', role: 'status' }),
     el('div', { class: 'acts' }, primary,

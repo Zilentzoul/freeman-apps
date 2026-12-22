@@ -23,6 +23,8 @@ writeFileSync(new URL('_headers', out), `/*
 /engine/*
   X-Robots-Tag: noindex, nofollow
   Cache-Control: no-cache
+/sw.js
+  Cache-Control: no-cache
 `);
 writeFileSync(new URL('robots.txt', out), 'User-agent: *\nAllow: /\n');
 console.log('dist/ built');

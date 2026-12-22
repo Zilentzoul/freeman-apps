@@ -72,6 +72,9 @@ struct App {
     #[serde(default)] links: Vec<Link>,
     /// 1.6.0: its version and notes as the database last read them, shown until its own version file answers.
     #[serde(default)] info: Option<AppInfo>,
+    /// 1.7.0: its average stars and how many people rated it.
+    #[serde(default)] stars: Option<f64>,
+    #[serde(default)] stars_n: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -253,7 +256,8 @@ fn from_database(v: &serde_json::Value) -> Option<Catalog> {
         let c = text(a, "colour", 7).to_ascii_lowercase();
         let colour = if c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|x| x.is_ascii_hexdigit()) { c } else { "#3b4fd8".into() };
         apps.push(App { id, name, tagline: text(a, "tagline", 90), colour, icon: https(a, "icon_url"), ico: String::new(), open,
-            mirror: https(a, "mirror_url"), version_url: https(a, "version_url"), links: vec![], info: info_of(a) });
+            mirror: https(a, "mirror_url"), version_url: https(a, "version_url"), links: vec![], info: info_of(a),
+            stars: a.get("stars_avg").and_then(|x| x.as_f64()).filter(|x| (1.0..=5.0).contains(x)), stars_n: a.get("stars_n").and_then(|x| x.as_u64()).unwrap_or(0).min(9_999_999) as u32 });
     }
     Some(Catalog { updated: text(v, "checked_at", 10), apps })
 }
@@ -675,7 +679,7 @@ mod tests {
     #[test] fn database_list_becomes_the_catalog() {
         let v = serde_json::json!({ "apps": [
             { "id": "sankofa-schools", "name": "Sankofa\u{202E} Schools", "tagline": "One place", "colour": "#1F2A44", "icon_url": "https://s.example/icon-512.png", "open_url": "https://s.example/", "mirror_url": null,
-              "version_url": "https://s.example/assets/version.json", "version": "0.8.0", "built": "", "notes": [{ "version": "0.8.0", "date": "", "items": ["Results"] }], "stars_avg": null },
+              "version_url": "https://s.example/assets/version.json", "version": "0.8.0", "built": "", "notes": [{ "version": "0.8.0", "date": "", "items": ["Results"] }], "stars_avg": 4.6, "stars_n": 12 },
             { "id": "../evil", "name": "x", "open_url": "https://x.example" },
             { "id": "plain-http", "name": "x", "open_url": "http://x.example" },
             { "id": "no-name", "name": " ", "open_url": "https://x.example" },
@@ -686,8 +690,8 @@ mod tests {
         let s = &c.apps[0];
         assert_eq!((s.name.as_str(), s.colour.as_str(), s.open.as_str(), s.mirror.as_str()), ("Sankofa Schools", "#1f2a44", "https://s.example/", ""));
         assert_eq!((s.icon.as_str(), s.version_url.as_str()), ("https://s.example/icon-512.png", "https://s.example/assets/version.json"));
-        let i = s.info.as_ref().unwrap(); assert_eq!(i.version, "0.8.0"); assert_eq!(i.notes[0].items, ["Results"]);
-        let b = &c.apps[1]; assert!(b.icon.is_empty() && b.version_url.is_empty() && b.info.is_none()); assert_eq!(b.colour, "#3b4fd8");
+        let i = s.info.as_ref().unwrap(); assert_eq!(i.version, "0.8.0"); assert_eq!(i.notes[0].items, ["Results"]); assert_eq!((s.stars, s.stars_n), (Some(4.6), 12));
+        let b = &c.apps[1]; assert!(b.icon.is_empty() && b.version_url.is_empty() && b.info.is_none() && b.stars.is_none() && b.stars_n == 0); assert_eq!(b.colour, "#3b4fd8");
         assert!(from_database(&serde_json::json!({ "message": "paused" })).is_none());
         assert!(from_database(&serde_json::json!({ "apps": [] })).unwrap().apps.is_empty(), "an empty list is an answer, not a failure");
         // what is saved for offline use reads back whole
