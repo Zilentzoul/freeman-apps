@@ -16,7 +16,7 @@ alter default privileges in schema public revoke all on tables from anon, authen
 alter default privileges in schema public revoke all on sequences from anon, authenticated;
 alter default privileges in schema public revoke execute on functions from public, anon, authenticated;
 
-create or replace function public.lx_version() returns text language sql immutable set search_path = public as $$ select '1.1.0' $$;
+create or replace function public.lx_version() returns text language sql immutable set search_path = public as $$ select '1.1.1' $$;
 
 -- ─────────────────────────── Helpers ───────────────────────────
 
@@ -134,11 +134,14 @@ create table if not exists public.lx_copies (
   data jsonb not null
 );
 
+-- 1.1.1: when the keep-awake job last visited. One row.
+create table if not exists public.lx_awake (id int primary key default 1 check (id = 1), at timestamptz not null default now(), visits bigint not null default 1);
+
 -- Every table: row security on, no policies, no rights for the API roles.
 do $$
 declare t text;
 begin
-  foreach t in array array['lx_apps','lx_versions','lx_checks','lx_ratings','lx_rate_log','lx_owners','lx_activity','lx_pending','lx_secret','lx_copies'] loop
+  foreach t in array array['lx_apps','lx_versions','lx_checks','lx_ratings','lx_rate_log','lx_owners','lx_activity','lx_pending','lx_secret','lx_copies','lx_awake'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from public, anon, authenticated', t);
     execute format('grant all on public.%I to service_role', t);
@@ -160,6 +163,7 @@ language sql stable security definer set search_path = public as $$
       select jsonb_agg(jsonb_build_object(
         'id', a.id, 'name', a.name, 'tagline', a.tagline, 'description', a.description, 'category', a.category,
         'colour', a.colour, 'icon_url', a.icon_url, 'open_url', a.open_url, 'mirror_url', a.mirror_url,
+        'version_url', case when a.version_source = 'file' then a.version_url end,
         'version', v.version, 'built', v.built, 'notes', coalesce(v.notes, '[]'::jsonb),
         'stars_avg', r.avg, 'stars_n', coalesce(r.n, 0),
         'breakdown', jsonb_build_object('5', coalesce(r.s5, 0), '4', coalesce(r.s4, 0), '3', coalesce(r.s3, 0),
@@ -678,6 +682,7 @@ begin
     'last_ok_at', (select max(at) from lx_checks where ok),
     'failing', (select count(distinct app_id) from (select distinct on (app_id) app_id, ok from lx_checks order by app_id, at desc) c where not ok),
     'owners', (select count(*) from lx_owners),
+    'last_visit_at', (select at from lx_awake),
     'last_copy_at', (select max(at) from lx_copies),
     'last_saved_at', (select max(at) from lx_activity where action = 'save_copy'),
     'checked_at', now());
@@ -775,3 +780,16 @@ begin
     perform cron.schedule('lx-copy', '41 2 * * 0', $$select public.lx_make_copy('weekly')$$);
   end if;
 end $do$;
+
+-- ─────────────────────────── Kept awake (1.1.1) ───────────────────────────
+-- The keep-awake job calls this from outside every other day, and the System check shows when. Any visit from outside
+-- keeps the project awake, so a call by anyone else does no harm; it writes at most once in 5 minutes.
+create or replace function public.lx_visit() returns timestamptz
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into lx_awake as a (id) values (1)
+    on conflict (id) do update set at = now(), visits = a.visits + 1 where a.at < now() - interval '5 minutes';
+  return now();
+end $$;
+revoke all on function public.lx_visit() from public, anon, authenticated;
+grant execute on function public.lx_visit() to anon, authenticated;

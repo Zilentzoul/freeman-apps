@@ -3,7 +3,7 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
-  const APP_VERSION = '1.1.1';   // the same as version.json, which open pages compare with
+  const APP_VERSION = '1.1.2';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   const sb = window.supabase.createClient(C.url, C.key, {
     auth: { persistSession: true, autoRefreshToken: true, storageKey: 'lx-engine-auth' },
@@ -699,13 +699,6 @@
   }
 
   // ── System check ────────────────────────────────────────────────────────────────────────────────
-  async function workflow(file) {
-    try {
-      const r = await fetch(`https://api.github.com/repos/${C.repo}/actions/workflows/${file}/runs?per_page=1`, { headers: { Accept: 'application/vnd.github+json' } });
-      if (!r.ok) return null;
-      return ((await r.json()).workflow_runs || [])[0] || { none: true };
-    } catch { return null; }
-  }
   // Everything in one file, saved where the browser saves downloads. Apostrophes are written as \u0027, so nothing
   // anyone typed in a review can end the quoted text when the file is put back with lx_restore('…').
   async function saveCopy(btn) {
@@ -726,7 +719,6 @@
     loading();
     let s;
     try { s = await rpc('lx_system'); } catch (e) { return here('system') ? failed(e, showSystem) : undefined; }
-    const awake = await workflow('supabase-keep-awake.yml');
     if (!here('system')) return;
     const row = (state, title, text, extra) => el('li', {}, el('i', { class: `dot ${state}` }), el('b', { text: title }), el('span', { text }), extra);
     const hours = (iso) => iso ? (Date.now() - new Date(iso)) / 3600000 : Infinity;
@@ -743,9 +735,9 @@
         s.checks_set_up ? `Every hour; last ran ${ago(lxc?.last_run)}${lxc?.last_status && lxc.last_status !== 'succeeded' ? ` (${lxc.last_status})` : ''}. Answers are read every minute${col?.last_run ? `, last ${ago(col.last_run)}` : ''}.`
           : 'Not set up on this database.'),
       row(s.failing ? 'warn' : 'ok', 'Apps answering', s.failing ? `${s.failing} app${s.failing == 1 ? '' : 's'} did not answer ${s.failing == 1 ? 'its' : 'their'} last check. See Apps.` : `Every app answered its last check (${ago(s.last_check_at)}).`),
-      row(awake == null ? 'warn' : awake.none ? 'warn' : awake.conclusion === 'success' && hours(awake.updated_at) < 72 ? 'ok' : 'bad', 'Kept awake',
-        awake == null ? 'GitHub could not be asked just now.' : awake.none ? 'The keep-awake job has not run yet.'
-          : `Last touched ${ago(awake.updated_at)}${awake.conclusion === 'success' ? '' : ` (it ${awake.conclusion || 'is running'})`}. Supabase pauses a free project after about a week without visits.`),
+      row(!s.last_visit_at || hours(s.last_visit_at) > 72 ? 'warn' : 'ok', 'Kept awake',
+        !s.last_visit_at ? 'The first visit has not come yet. It comes by itself within two days.'
+          : `Visited ${ago(s.last_visit_at)}${hours(s.last_visit_at) > 72 ? ', so it is overdue: ask Claude to look at it' : ', and again every other day by itself'}. Supabase pauses a free project after about a week without visits.`),
       row(copyLate || savedLate ? 'warn' : 'ok', 'Weekly copy',
         (s.last_copy_at ? `Made by itself every Sunday; last ${ago(s.last_copy_at)}${copyLate ? ', so it is overdue: ask Claude to look at it' : ''}.` : 'No copy has been made yet.')
           + (s.last_saved_at ? ` You saved one to a computer ${ago(s.last_saved_at)}.${savedLate ? ' It is time for a fresh one.' : ''}` : ' Save one to this computer too, in case the whole database is ever lost.'),

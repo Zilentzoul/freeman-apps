@@ -37,7 +37,7 @@ function fakeDb() {
   };
   return db;
 }
-async function wire(page, db, { owner = true, copy = undefined, saved = undefined } = {}) {
+async function wire(page, db, { owner = true, copy = undefined, saved = undefined, visit = undefined } = {}) {
   const iso = (d) => d === undefined ? new Date().toISOString() : d;
   await page.route(`${SB}/**`, async (route) => {
     const req = route.request(); const u = new URL(req.url()); const body = req.postData() ? JSON.parse(req.postData()) : {};
@@ -93,7 +93,7 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
           && (!body.p_stars || r.stars === body.p_stars) && (!q || (r.review + ' ' + r.name).toLowerCase().includes(q))));
       }
       case 'lx_moderate': for (const r of db.reviews) if (body.p_ids.includes(r.id)) r.status = body.p_action === 'publish' ? 'published' : 'hidden'; return json(200, body.p_ids.length);
-      case 'lx_system': return json(200, { version: '1.1.0', tables: 10, last_copy_at: iso(copy), last_saved_at: db.savedCopy ? new Date().toISOString() : iso(saved), tables_without_rls: 0, api_grants: 0, checks_set_up: true, failing: 1, owners: 1,
+      case 'lx_system': return json(200, { version: '1.1.1', tables: 11, last_visit_at: iso(visit), last_copy_at: iso(copy), last_saved_at: db.savedCopy ? new Date().toISOString() : iso(saved), tables_without_rls: 0, api_grants: 0, checks_set_up: true, failing: 1, owners: 1,
         jobs: [{ name: 'lx-check', active: true, last_run: now, last_status: 'succeeded' }, { name: 'lx-collect', active: true, last_run: now, last_status: 'succeeded' }],
         last_check_at: now, last_ok_at: now, checked_at: now });
       case 'lx_activity_list': {
@@ -136,7 +136,6 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
     if ((m = /^\/repos\/[^/]+\/([^/]+)\/releases\/latest$/.exec(path))) return m[1] === 'released' ? gj(r, { tag_name: 'v2.0.1' }) : gj(r, { message: 'Not Found' }, 404);
     return gj(r, { message: 'Not Found' }, 404);
   });
-  await page.route(/api\.github\.com\/.*\/workflows\//, (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ workflow_runs: [{ conclusion: 'success', updated_at: new Date().toISOString() }] }) }));
 }
 
 const br = await chromium.launch({ channel: 'chrome' });
@@ -369,7 +368,7 @@ console.log('Engine Room');
   await page.waitForSelector('.checks li');
   const sys = await page.textContent('.checks');
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-system.png', fullPage: true });
-  ok(/All 10 tables are locked/.test(sys) && /Every hour; last ran just now/.test(sys) && /1 app did not answer its last check/.test(sys) && /Last touched just now/.test(sys), 'System check shows security, version checks, failing apps and keep-awake', sys);
+  ok(/All 11 tables are locked/.test(sys) && /Every hour; last ran just now/.test(sys) && /1 app did not answer its last check/.test(sys) && /Visited just now/.test(sys), 'System check shows security, version checks, failing apps and keep-awake', sys);
   await page.click('#nav button[data-view=activity]');
   await page.waitForSelector('.acts-list li');
   ok((await page.textContent('.acts-list')).includes('Saved ' + XSS) && !(await page.evaluate(() => window.__pwned)), 'Activity lists changes, as text');
@@ -504,6 +503,19 @@ for (const [opts, want, good, label] of [
   await page.waitForSelector('.checks li');
   const row = await page.evaluate(() => { const li = [...document.querySelectorAll('.checks li')].find((x) => /Weekly copy/.test(x.textContent)); return { text: li.textContent, ok: !!li.querySelector('.dot.ok') }; });
   ok(want.test(row.text) && row.ok === good && !/secret|LX_|GitHub/.test(row.text), label, JSON.stringify(row));
+  await ctx.close();
+}
+for (const [visit, want, good, label] of [
+  [daysAgo(2), /Visited 2 days ago|Visited 48 h ago/, true, 'Kept awake: a visit two days ago is green, as it comes every other day'],
+  [daysAgo(5), /Visited 5 days ago.*overdue/, false, 'Kept awake: five days without one is called overdue'],
+  [null, /first visit/, false, 'Kept awake: none yet says so'],
+]) {
+  const { ctx, page, db } = await open(1180, { visit });
+  db.githubBusy = true;
+  await signIn(page); await page.waitForSelector('.apps .app');
+  await page.click('#nav button[data-view=system]'); await page.waitForSelector('.checks li');
+  const row = await page.evaluate(() => { const li = [...document.querySelectorAll('.checks li')].find((x) => /Kept awake/.test(x.textContent)); return { text: li.textContent, ok: !!li.querySelector('.dot.ok') }; });
+  ok(want.test(row.text) && row.ok === good && !db.calls.some((c) => /^github:/.test(c)), label + ', and GitHub is never asked', JSON.stringify(row));
   await ctx.close();
 }
 { // one button saves everything to the computer
@@ -714,7 +726,7 @@ for (const w of [320, 390, 768, 1280, 1920]) { // every width: nothing past the 
       }
       return { scroll: document.documentElement.scrollWidth > W + 1, out: out.slice(0, 3), small: small.slice(0, 3) };
     });
-    const txt = await page.textContent('main');
+    const txt = await page.evaluate(() => document.querySelector('main').innerText);
     ok(!/\bnull\b|\bundefined\b|NaN|\[object/.test(txt), `${w}px ${v}: no stray null, undefined or NaN on screen`);
     ok(!r.scroll && !r.out.length && !r.small.length, `${w}px ${v}: nothing past the edge, no tap target under 24 px`, JSON.stringify(r));
   }

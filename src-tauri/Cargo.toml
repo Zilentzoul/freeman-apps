@@ -1,6 +1,6 @@
 [package]
 name = "freeman-apps"
-version = "1.5.1"
+version = "1.6.0"
 description = "LetxCode Apps: install, open, update and remove the apps built by LetxCode"
 authors = ["Felix Freeman Asante"]
 edition = "2021"
@@ -21,6 +21,7 @@ serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 sha2 = "0.10"
 dirs = "6"
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "webp"] }
 
 [target.'cfg(windows)'.dependencies]
 mslnk = "0.1"

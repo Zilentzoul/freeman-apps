@@ -34,13 +34,13 @@ select t_ok(not has_table_privilege(r, 'public.' || t, 'select') and not has_tab
             r || ' has no rights on ' || t)
   from unnest(array['lx_apps','lx_versions','lx_checks','lx_ratings','lx_rate_log','lx_owners','lx_activity','lx_pending','lx_secret']) t,
        unnest(array['anon','authenticated']) r;
-select t_ok((select bool_and(relrowsecurity) and count(*) = 10 from pg_class
-             where relnamespace = 'public'::regnamespace and relkind = 'r' and relname like 'lx\_%'), 'row security is on for all 10 tables');
+select t_ok((select bool_and(relrowsecurity) and count(*) = 11 from pg_class
+             where relnamespace = 'public'::regnamespace and relkind = 'r' and relname like 'lx\_%'), 'row security is on for all 11 tables');
 select t_ok(public.lx_clean(E'a\u202eb\u0007c', 10) = 'abc', 'cleaning strips direction marks and control characters');
 select t_ok(public.lx_clean('  abcdef  ', 3) = 'abc', 'and trims and cuts to length');
 select t_ok(public.lx_is_version('2.11.0') and public.lx_is_version('1') and not public.lx_is_version('latest') and not public.lx_is_version('1.2.3.4.5'), 'versions are dotted numbers');
 select t_ok(not public.lx_https('http://x.y') and public.lx_https('https://x.y/a') and not public.lx_https('https://') and not public.lx_https(null), 'only https addresses');
-select t_ok(public.lx_version() = '1.1.0', 'the database reports 1.1.0');
+select t_ok(public.lx_version() = '1.1.1', 'the database reports 1.1.1');
 
 \echo '── 2: the public catalog'
 reset role;
@@ -266,7 +266,7 @@ select t_ok((select string_agg(r->>'name', ',') from jsonb_array_elements(lx_rev
 select t_ok((select string_agg(r->>'name', ',') from jsonb_array_elements(lx_reviews_admin('published', 0, null, null, '100%')) r) = 'Ama' and lx_reviews_admin('published', 0, null, null, '1_0') = '[]'::jsonb, 'with % and _ taken as plain text');
 select t_ok(lx_reviews_admin('published', 0, null, null, 'no review says this') = '[]'::jsonb, 'and searched by words');
 select t_err($$select lx_reviews_admin('published', 0, null, 9)$$, 'BAD_INPUT', 'stars outside 1 to 5 are refused');
-select t_ok((lx_system()->>'version') = lx_version() and (lx_system()->>'tables')::int = 10 and (lx_system()->>'tables_without_rls')::int = 0 and (lx_system()->>'api_grants')::int = 0, 'the System check counts 10 tables, none without row security, no rights for the public');
+select t_ok((lx_system()->>'version') = lx_version() and (lx_system()->>'tables')::int = 11 and (lx_system()->>'tables_without_rls')::int = 0 and (lx_system()->>'api_grants')::int = 0, 'the System check counts 11 tables, none without row security, no rights for the public');
 reset role;
 grant select on lx_versions to anon;
 select t_as('authenticated', null, 'felix@example.com');
@@ -349,3 +349,26 @@ select lx_moderate((select array_agg(id) || null::bigint from t_del), 'delete');
 reset role;
 select t_ok((select count(*) from lx_copies where data::text like '%Private words%') = 0, 'even when it had a different number in an older copy');
 select t_ok((select count(*) from lx_copies where data::text like '%Kept words%') >= 2, 'and nothing else is taken out of them');
+
+\echo '── keep-awake: each visit is written down by the database'
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok((lx_system() ? 'last_visit_at') and lx_system()->>'last_visit_at' is null, 'none yet is said as none');
+select t_as('anon');
+select t_ok(lx_visit() is not null, 'the keep-awake job needs only the public key');
+select t_err($$select * from lx_awake$$, 'permission denied', 'and can read nothing with it');
+reset role;
+update lx_awake set at = now() - interval '2 minutes';
+select t_as('anon'); select lx_visit(); reset role;
+select t_ok((select at < now() - interval '1 minute' and visits = 1 from lx_awake), 'calling it over and over writes at most once in 5 minutes');
+update lx_awake set at = now() - interval '2 days';
+select t_as('anon'); select lx_visit(); reset role;
+select t_ok((select count(*) = 1 and bool_and(at > now() - interval '1 minute' and visits = 2) from lx_awake), 'the next visit is written down, in the same one row');
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok((lx_system()->>'last_visit_at')::timestamptz > now() - interval '1 minute', 'and the System check shows it');
+reset role;
+
+\echo '── the launcher reads the public list, with where each app says its version'
+select t_as('anon');
+select t_ok((select bool_and(a ? 'version_url') from jsonb_array_elements(lx_catalog()->'apps') a), 'each app carries the address of its version file, or nothing');
+select t_ok((select count(*) from jsonb_array_elements(lx_catalog()->'apps') a where a ? 'github_repo' or a ? 'listed') = 0, 'and nothing meant only for the Engine Room');
+reset role;

@@ -1,6 +1,6 @@
 {
   "name": "freeman-apps",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "private": true,
   "description": "LetxCode Apps: installs, opens, updates and removes the apps built by LetxCode on Windows.",
   "scripts": {
