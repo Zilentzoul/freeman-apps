@@ -34,13 +34,13 @@ select t_ok(not has_table_privilege(r, 'public.' || t, 'select') and not has_tab
             r || ' has no rights on ' || t)
   from unnest(array['lx_apps','lx_versions','lx_checks','lx_ratings','lx_rate_log','lx_owners','lx_activity','lx_pending','lx_secret']) t,
        unnest(array['anon','authenticated']) r;
-select t_ok((select bool_and(relrowsecurity) and count(*) = 9 from pg_class
-             where relnamespace = 'public'::regnamespace and relkind = 'r' and relname like 'lx\_%'), 'row security is on for all 9 tables');
+select t_ok((select bool_and(relrowsecurity) and count(*) = 10 from pg_class
+             where relnamespace = 'public'::regnamespace and relkind = 'r' and relname like 'lx\_%'), 'row security is on for all 10 tables');
 select t_ok(public.lx_clean(E'a\u202eb\u0007c', 10) = 'abc', 'cleaning strips direction marks and control characters');
 select t_ok(public.lx_clean('  abcdef  ', 3) = 'abc', 'and trims and cuts to length');
 select t_ok(public.lx_is_version('2.11.0') and public.lx_is_version('1') and not public.lx_is_version('latest') and not public.lx_is_version('1.2.3.4.5'), 'versions are dotted numbers');
 select t_ok(not public.lx_https('http://x.y') and public.lx_https('https://x.y/a') and not public.lx_https('https://') and not public.lx_https(null), 'only https addresses');
-select t_ok(public.lx_version() = '1.0.3', 'the database reports 1.0.3');
+select t_ok(public.lx_version() = '1.1.0', 'the database reports 1.1.0');
 
 \echo '── 2: the public catalog'
 reset role;
@@ -266,7 +266,7 @@ select t_ok((select string_agg(r->>'name', ',') from jsonb_array_elements(lx_rev
 select t_ok((select string_agg(r->>'name', ',') from jsonb_array_elements(lx_reviews_admin('published', 0, null, null, '100%')) r) = 'Ama' and lx_reviews_admin('published', 0, null, null, '1_0') = '[]'::jsonb, 'with % and _ taken as plain text');
 select t_ok(lx_reviews_admin('published', 0, null, null, 'no review says this') = '[]'::jsonb, 'and searched by words');
 select t_err($$select lx_reviews_admin('published', 0, null, 9)$$, 'BAD_INPUT', 'stars outside 1 to 5 are refused');
-select t_ok((lx_system()->>'version') = lx_version() and (lx_system()->>'tables')::int = 9 and (lx_system()->>'tables_without_rls')::int = 0 and (lx_system()->>'api_grants')::int = 0, 'the System check counts 9 tables, none without row security, no rights for the public');
+select t_ok((lx_system()->>'version') = lx_version() and (lx_system()->>'tables')::int = 10 and (lx_system()->>'tables_without_rls')::int = 0 and (lx_system()->>'api_grants')::int = 0, 'the System check counts 10 tables, none without row security, no rights for the public');
 reset role;
 grant select on lx_versions to anon;
 select t_as('authenticated', null, 'felix@example.com');
@@ -276,4 +276,55 @@ revoke select on lx_versions from anon;
 select t_as('authenticated', null, 'felix@example.com');
 select t_ok(lx_system()->'jobs' = '[]'::jsonb and (lx_system()->>'checks_set_up')::boolean = false, 'here, with no schedules, it says version checks are not set up');
 select t_ok(lx_system() ? 'last_check_at' and lx_system() ? 'last_ok_at' and (lx_system()->>'owners')::int = 2, 'it gives the last check, the last good check and the number of owners');
+reset role;
+
+\echo '── weekly copies: made by the database itself, saved to a computer with one button'
+reset role;
+select t_ok((select count(*) from lx_copies) >= 1, 'the first copy is made when the database is set up, not a week later');
+select t_as('anon');
+select t_err($$select lx_copy_now()$$, 'permission denied', 'the public cannot make a copy');
+select t_err($$select lx_copy_data(1)$$, 'permission denied', 'nor read one');
+select t_err($$select * from lx_copies$$, 'permission denied', 'nor see the table');
+select t_as('authenticated', null, 'someone@example.com');
+select t_err($$select lx_copy_now()$$, 'NOT_OWNER', 'nor can a signed-in stranger make one');
+select t_err($$select lx_copy_data(1)$$, 'NOT_OWNER', 'or read one');
+select t_err($$select lx_make_copy('weekly')$$, 'permission denied', 'the weekly job''s own function is the database''s alone');
+select t_err($$select lx_restore('{}')$$, 'permission denied', 'and so is putting a copy back');
+select t_as('authenticated', null, 'felix@example.com');
+create temp table t_copy as select lx_copy_now() c;
+select t_ok((select (c->>'apps')::int > 0 and (c->>'ratings')::int > 0 from t_copy), 'the owner makes a copy with one call');
+create temp table t_data as select lx_copy_data((select (c->>'id')::bigint from t_copy)) d;
+reset role;
+select t_ok((select jsonb_array_length(d->'apps') = (select count(*) from lx_apps) and jsonb_array_length(d->'ratings') = (select count(*) from lx_ratings) and jsonb_array_length(d->'activity') > 0 and jsonb_array_length(d->'versions') = (select count(*) from lx_versions) from t_data), 'it holds every app, version, rating and change');
+select t_ok((select d::text !~ 'ip_hash' and not d ? 'secret' and not d ? 'owners' and position(encode((select key from lx_secret), 'hex') in d::text) = 0 from t_data), 'and never the secret key, the owners or anyone''s address');
+select t_ok((select downloaded_at is not null from lx_copies where id = (select (c->>'id')::bigint from t_copy)), 'saving one is remembered');
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok(lx_system()->>'last_copy_at' is not null and lx_system()->>'last_saved_at' is not null, 'the System check knows the last copy and the last one saved');
+select t_err($$select lx_copy_data(999999)$$, 'NO_COPY', 'a copy that is gone says so');
+reset role;
+do $$ begin for i in 1..20 loop perform lx_make_copy('weekly'); end loop; end $$;
+do $$ begin for i in 1..5 loop perform lx_make_copy('manual'); end loop; end $$;
+select t_ok((select count(*) filter (where kind = 'weekly') = 12 and count(*) filter (where kind = 'manual') = 3 from lx_copies), 'the newest 12 weekly and 3 by hand are kept, so it never fills up and the button never pushes out the weekly ones');
+-- the point of a copy: everything can be put back
+create temp table t_was as select (select jsonb_agg(to_jsonb(a) order by id) from lx_apps a) apps, (select jsonb_agg(to_jsonb(r) - 'ip_hash' order by id) from lx_ratings r) ratings;
+delete from lx_apps;
+select t_ok((select count(*) from lx_ratings) = 0, '(every app and rating is lost)');
+select lx_restore((select d from t_data));
+select t_ok((select (select jsonb_agg(to_jsonb(a) order by id) from lx_apps a) = apps and (select jsonb_agg(to_jsonb(r) - 'ip_hash' order by id) from lx_ratings r) = ratings from t_was), 'putting the copy back restores every app and rating exactly');
+update lx_apps set name = 'Changed since' where id = 'voxpulse';
+select lx_restore((select d from t_data));
+select t_ok((select name from lx_apps where id = 'voxpulse') = 'Changed since', 'putting it back only adds what is missing: it never undoes newer work');
+insert into lx_ratings (app_id, device_hash, stars) values ('voxpulse', 'after-restore', 4);
+select t_ok(true, 'and new ratings still save afterwards');
+-- a rating made after the loss took the old number: the restored one gets a new number instead of being skipped
+delete from lx_apps;
+insert into lx_apps (id, name, open_url) values ('voxpulse', 'VoxPulse', 'https://fka-voxpulse.netlify.app');
+insert into lx_ratings (id, app_id, device_hash, stars) select (d->'ratings'->0->>'id')::bigint, 'voxpulse', 'someone-new', 2 from t_data;
+select lx_restore((select d from t_data));
+select t_ok((select count(*) = (select jsonb_array_length(d->'ratings') + 1 from t_data) from lx_ratings), 'a number used since the copy never makes a restored rating go missing');
+
+\echo '── an app remembers the GitHub project it came from, whatever its updates follow'
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok((lx_save_app('{"mode":"add","id":"from-github","name":"From GitHub","open_url":"https://from-github.pages.dev","version_source":"none","github_repo":"Zilentzoul/from-github"}')->>'github_repo') = 'Zilentzoul/from-github', 'so the Engine Room can say it is already added');
+select t_ok((lx_save_app('{"id":"from-github","name":"From GitHub","open_url":"https://from-github.pages.dev","version_source":"none","github_repo":"not a project"}')->>'github_repo') is null, 'and something that is not a project name is not kept');
 reset role;

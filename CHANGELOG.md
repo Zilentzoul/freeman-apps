@@ -1,5 +1,10 @@
 # Changelog
 
+## Engine Room 1.1.0 - 2026-12-22 (the launcher stays at 1.5.1)
+- **Add an app** is now: choose one of your GitHub projects, look at the card, press one button. The address, name, icon, colour and version are found for you, and everything else is under More details.
+- A banner drops from the top when a new version of the Engine Room is ready, with **What's new**, **Later** and **Refresh**. A Refresh button is always in the top bar. Neither loses what you are typing without asking.
+- The database makes a copy of everything every Sunday by itself, with no keys to set up, and **Save a copy to this computer** is one button in System check. The GitHub copy job, which needed two secrets, is gone. Database 1.1.0.
+
 ## [1.5.1] - 2026-12-22
 - A calmer window. Labels and buttons are written in ordinary letters in the apps' own typeface; before, nearly every one was in small spaced-out capitals.
 - Each card says a thing once: its version at the top, **Update ready** when there is a newer one, and the new version on the button. The coloured line on the card's edge is gone, as the app's icon already carries its colour.

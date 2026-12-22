@@ -7,7 +7,7 @@ The app list, versions, ratings and reviews, and the Engine Room's owner actions
 | Project | **LetxCode**, ref `vzxizzehiqqtnurjqzoj`, organisation FKA (ffgenschool account), West EU (Ireland), free plan |
 | Address | https://vzxizzehiqqtnurjqzoj.supabase.co |
 | Public key | `sb_publishable_SCdMt23EPCTyw6e_gjQIVQ_VWuiPhIP`: the only key a launcher or web page ever carries |
-| Version | `lx_version()` = 1.0.1 (1.0.1: fixes from the final review) |
+| Version | `lx_version()` = 1.1.0 (weekly copies made by the database itself) |
 | Files | `supabase/schema.sql` (the source), `supabase/migrations/` (what was applied live), `supabase/functions/lx-probe/` |
 
 ## What is in it
@@ -49,25 +49,25 @@ Steps 1 to 3 were done on 22 December 2026: sign-ups are off, the owner is **ffg
 1. **Turn off sign-ups:** Supabase → LetxCode → Authentication → Sign In / Providers → turn off **Allow new users to sign up** → Save. Nobody can then make an account but you. A stranger's account could do nothing anyway, since only emails on the owners list are owners.
 2. **Add yourself:** Authentication → Users → **Add user** → **Create new user**. Type your email and a password of your own, tick **Auto Confirm User**, then press **Create user**.
 3. **Tell Claude the email.** Claude adds it to `lx_owners` and checks that your sign-in is an owner.
-4. **Optional, the weekly encrypted copy:** in GitHub → freeman-apps → Settings → Secrets and variables → Actions, add:
-   - `LX_DB_URL`: Supabase → Connect → Session pooler string, with your database password;
-   - `LX_BACKUP_KEY`: a long passphrase that you keep in a password manager.
 
 ## Keeping it awake and backed up
 
 - `.github/workflows/supabase-keep-awake.yml` reads the app list every other day, so the free project is not paused.
-- `.github/workflows/supabase-backup.yml` makes a weekly copy, encrypted because this repository is public, and keeps it for 90 days. It does nothing until the two secrets above are set.
+- **Weekly copies (1.1.0):** the database makes one itself every Sunday (`lx-copy`, in `lx_copies`) and keeps the newest 12, plus the last 3 made by hand. No keys or outside services are needed. A copy holds the apps, versions, ratings and reviews, and the newest 5,000 changes; never the secret key, the owners or address fingerprints.
+- **Save a copy to this computer** (System check) makes a fresh copy and downloads it. This is what protects against losing the whole project, so the System check asks for a new one after 45 days. The file holds reviews and names people typed: keep it private.
+- **To put a copy back:** in the SQL editor run `select lx_restore('<the file's text>'::jsonb);`. It adds what is missing and never changes what is there. On a new project, run `supabase/schema.sql` first. Devices are remembered by a key kept only in the old project, so on a new one a person could rate an app again.
 
 ## The Engine Room (part 2, 22 December 2026)
 
 `engine/` is published at `/engine/` on the LetxCode Apps sites (`node scripts/build-web.mjs` builds `dist/`, with the security headers in `dist/_headers`). Sign in with the owner's email and password.
 
 - **Apps:** every app with its version, its last check, its stars and its waiting reviews. From here you can change the order, Hide, Remove (each confirmation names the app and says installed copies stay), Edit, and Check now.
-- **Add an app:** paste its link and press **Look it up** (`lx-probe`); check the details, then add it. If the app has no version file, the Engine Room shows the request to give the Claude that built it.
+- **Add an app:** choose a public GitHub project (read without any key). Its address comes from the project itself, or from where Netlify or Cloudflare says it was put; `lx-probe` reads the rest. Check the card and press one button. If no address is found, one question asks for it. **Use a link instead** covers private projects.
+- **Updates to the Engine Room itself:** raise `APP_VERSION` in `engine.js` and `version.json` together (a test checks). Open pages then drop a banner from the top with **What's new**, **Later** and **Refresh**.
 - **Reviews:** Waiting, Published and Hidden. Publish, Hide and Delete each name the review's first words.
-- **System check:** the database, security on every table, the version checks and when they last ran, apps that did not answer, keep-awake and the weekly copy (from GitHub), and the owners.
+- **System check:** the database, security on every table, the version checks and when they last ran, apps that did not answer, keep-awake (from GitHub), the weekly copy with **Save a copy to this computer**, and the owners.
 - **Activity:** every change, newest first.
 
 Database 1.0.2 added `lx_activity_list` and `lx_system`, both owner-only. Test: `node scripts/build-web.mjs && node tests/engine-room.mjs` (123 checks against a fake database, at 320–1920 px).
 
-Database 1.0.3 added search and filters: `lx_reviews_admin` takes an app, a number of stars and words; `lx_activity_list` takes words and a kind (apps, reviews, checks). Words are taken as plain text (`lx_like`). The System check's **Weekly copy** looks for the encrypted copy itself, not the job, because the job also succeeds when its two secrets are missing.
+Database 1.0.3 added search and filters: `lx_reviews_admin` takes an app, a number of stars and words; `lx_activity_list` takes words and a kind (apps, reviews, checks). Words are taken as plain text (`lx_like`).
