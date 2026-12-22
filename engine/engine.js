@@ -36,6 +36,7 @@
     s.innerHTML = ICONS[name]; // fixed shapes from this file only
     return s;
   }
+  const colourOf = (a) => (/^#[0-9a-f]{6}$/i.test(a?.colour || '') ? a.colour : '#3b4fd8');
   let toastT;
   function toast(msg, bad = false) {
     const t = $('#toast');
@@ -111,25 +112,28 @@
     $('#nav').classList.add('hide'); $('#signout').classList.add('hide'); $('#who').textContent = '';
     const err = el('p', { class: 'err', role: 'alert', text: msg });
     const email = el('input', { type: 'email', id: 'email', autocomplete: 'username', required: true, spellcheck: 'false', autocapitalize: 'off' });
-    const pass = el('input', { type: 'password', id: 'password', autocomplete: 'current-password', required: true });
+    const pass = el('input', { type: 'password', id: 'password', autocomplete: 'current-password', required: true, spellcheck: 'false', autocapitalize: 'off' });
     const caps = el('small', { class: 'caps hide', id: 'caps', text: 'Caps Lock is on.' });
     const reveal = el('button', { class: 'reveal', type: 'button', text: 'Show', 'aria-label': 'Show the password', 'aria-pressed': 'false', 'aria-controls': 'password' });
-    reveal.addEventListener('click', () => {
-      const on = pass.type === 'password'; pass.type = on ? 'text' : 'password';
+    const shown = (on) => {
+      pass.type = on ? 'text' : 'password';
       reveal.textContent = on ? 'Hide' : 'Show'; reveal.setAttribute('aria-pressed', String(on));
-      reveal.setAttribute('aria-label', on ? 'Hide the password' : 'Show the password'); pass.focus();
-    });
-    pass.addEventListener('keyup', (e) => caps.classList.toggle('hide', !e.getModifierState?.('CapsLock')));
+      reveal.setAttribute('aria-label', on ? 'Hide the password' : 'Show the password');
+    };
+    reveal.addEventListener('click', () => { shown(pass.type === 'password'); pass.focus(); });
+    const capsCheck = (e) => caps.classList.toggle('hide', !e.getModifierState?.('CapsLock'));
+    pass.addEventListener('keydown', capsCheck); pass.addEventListener('keyup', capsCheck);
+    pass.addEventListener('blur', () => caps.classList.add('hide'));
     const go = el('button', { class: 'btn gold block', type: 'submit', text: 'Sign in' });
     const form = el('form', { class: 'signin', novalidate: true, 'aria-labelledby': 'siTitle' },
-      el('h2', { id: 'siTitle', text: 'Sign in' }),
+      el('h1', { id: 'siTitle', text: 'Sign in' }),
       el('p', { class: 'lede', text: 'Use the LetxCode owner account. Other accounts are signed out straight away.' }),
       el('label', { class: 'f', for: 'email' }, el('span', { text: 'Email' })), email,
       el('div', { class: 'f pw' }, el('label', { for: 'password', text: 'Password' }), el('div', { class: 'pwbox' }, pass, reveal), caps),
       go, err,
       el('p', { class: 'fine', text: `For your safety, the Engine Room signs you out after ${IDLE_MIN} minutes without a tap or key, even if this page stays open.` }));
     form.addEventListener('submit', async (e) => {
-      e.preventDefault(); err.textContent = '';
+      e.preventDefault(); err.textContent = ''; shown(false);
       if (!email.value.trim() || !pass.value) { err.textContent = 'Type your email and password.'; (email.value.trim() ? pass : email).focus(); return; }
       await busy(go, async () => {
         go.textContent = 'Signing in…';
@@ -149,9 +153,9 @@
       el('div', { class: 'lockup' }, el('img', { src: '../icon.png', alt: '', width: 36, height: 36 }),
         el('div', {}, el('b', { text: 'LetxCode' }), el('span', { text: 'Engine Room' }))),
       el('div', { class: 'pitch' },
-        el('h1', { id: 'sideTitle', text: 'Everything in LetxCode Apps, looked after from one place.' }),
+        el('h2', { id: 'sideTitle', text: 'Everything in LetxCode Apps, looked after from one place.' }),
         el('p', { text: 'Add and order apps, see each one\u2019s version as it is checked every hour, answer reviews, and keep an eye on the database behind it all.' })),
-      el('div', { class: 'board' }, el('h2', { text: 'In the launcher now' }), live, liveNote));
+      el('div', { class: 'board' }, el('h3', { text: 'In the launcher now' }), live, liveNote));
     put(el('div', { class: 'gate' }, el('div', { class: 'formside' }, el('div', { class: 'lockup' }, el('img', { src: '../icon.png', alt: '', width: 32, height: 32 }), el('div', {}, el('b', { text: 'LetxCode' }), el('span', { text: 'Engine Room' }))), form), side));
     email.focus();
 
@@ -161,7 +165,7 @@
       if (!apps) { liveNote.textContent = 'The list could not be read just now. Signing in still works.'; return; }
       if (!apps.length) { liveNote.textContent = 'No apps are shown in the launcher yet.'; return; }
       liveNote.textContent = `${apps.length} app${apps.length === 1 ? '' : 's'} offered to everyone with the launcher.`;
-      live.replaceChildren(...apps.slice(0, 8).map((a) => el('li', { style: { '--c': /^#[0-9a-f]{6}$/i.test(a.colour || '') ? a.colour : '#3b4fd8' } },
+      live.replaceChildren(...apps.slice(0, 8).map((a) => el('li', { style: { '--c': colourOf(a) } },
         el('span', { class: 'mark', 'aria-hidden': 'true', text: String(a.name || '?').trim().charAt(0).toUpperCase() }),
         el('span', { class: 'nm' }, el('b', { text: a.name || a.id }), el('small', { text: a.tagline || '' })),
         el('span', { class: 'vr' }, el('b', { text: a.version ? `Version ${a.version}` : 'No version yet' }),
@@ -201,7 +205,7 @@
   // ── Apps ─────────────────────────────────────────────────────────────────────────────────────────
   let apps = [];
   function iconOf(a) {
-    const box = el('div', { class: 'ico', style: { '--c': a.colour || '#3b4fd8' }, 'aria-hidden': 'true' });
+    const box = el('div', { class: 'ico', style: { '--c': colourOf(a) }, 'aria-hidden': 'true' });
     if (a.icon_url && /^https:\/\//.test(a.icon_url)) {
       const img = el('img', { src: a.icon_url, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
       img.addEventListener('error', () => { img.remove(); box.textContent = (a.name || '?').slice(0, 1).toUpperCase(); });
@@ -254,7 +258,7 @@
       );
     } else acts.append(el('button', { class: 'btn sm', type: 'button', text: `Bring ${name} back`, onclick: () => bringBack(a) }));
 
-    return el('li', { class: 'app' + (a.listed && !a.removed_at ? '' : ' off'), style: { '--c': a.colour || '#3b4fd8' } },
+    return el('li', { class: 'app' + (a.listed && !a.removed_at ? '' : ' off'), style: { '--c': colourOf(a) } },
       iconOf(a),
       el('div', { class: 'body' }, el('h3', {}, name, status), a.tagline ? el('p', { class: 'line', text: a.tagline }) : null,
         el('p', { class: 'line', text: a.open_url }), facts),

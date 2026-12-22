@@ -299,6 +299,12 @@ for (const w of [320, 390, 768, 1024, 1440, 1920]) { // the sign-in at every wid
   ok(await page.getAttribute('#password', 'type') === 'text' && await page.getAttribute('.reveal', 'aria-pressed') === 'true', 'Show reveals the password');
   await page.click('.reveal');
   ok(await page.getAttribute('#password', 'type') === 'password', 'and Hide hides it again');
+  ok(await page.getAttribute('#password', 'spellcheck') === 'false' && await page.getAttribute('#password', 'autocapitalize') === 'off', 'the password is never sent to a spell checker');
+  await page.click('.reveal');
+  await page.fill('#email', 'owner@example.com');
+  await page.click('form.signin button[type=submit]');
+  ok(await page.getAttribute('#password', 'type') === 'password' || !(await page.$('#password')), 'a shown password is hidden again before it is sent, so the browser never keeps it as plain text');
+  ok(await page.evaluate(() => [...document.querySelectorAll('main h1, main h2')].map((h) => h.tagName).join(',').startsWith('H1')), 'the page\u2019s first heading is its h1');
   await ctx.close();
 }
 for (const w of [320, 390, 768, 1280, 1920]) { // every width: nothing past the edge, nothing too small to tap
