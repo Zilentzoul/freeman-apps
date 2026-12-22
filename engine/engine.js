@@ -352,7 +352,9 @@
   const ASK = 'Publish assets/version.json with version, built and notes, like TimeMaster\u2019s: {"version":"1.0.0","built":"2026-12-22","notes":[{"version":"1.0.0","items":["What changed, in plain words"]}]}. Update it with every release.';
   const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ''; } };
   const letters = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const appAt = (...urls) => { const h = urls.map(hostOf).filter(Boolean); return apps.find((a) => [a.open_url, a.mirror_url].some((u) => u && h.includes(hostOf(u)))); };
+  // The same app is the same address: the site and the page on it, as several apps can share one site.
+  const placeOf = (u) => { try { const x = new URL(u); return x.hostname.toLowerCase() + x.pathname.replace(/index\.html$/, '').replace(/\/+$/, ''); } catch { return ''; } };
+  const appAt = (...urls) => { const h = urls.map(placeOf).filter(Boolean); return apps.find((a) => [a.open_url, a.mirror_url].some((u) => u && h.includes(placeOf(u)))); };
   // A link name nobody uses yet, made from the app's name.
   function freeId(name) {
     let base = slug(name); if (base.length < 3) base = `${base || 'my'}-app`;
@@ -373,14 +375,14 @@
     if (!r.ok) return null;
     return asText ? r.text() : r.json();
   }
-  let projects = null;
+  let projects = null, projectsAt = 0;
   async function loadProjects() {
-    if (projects) return projects;
+    if (projects && Date.now() - projectsAt < 120000) return projects;   // a new project shows within two minutes
     const lists = await Promise.all(C.githubOwners.map((o) => github(`users/${o}/repos?per_page=100&sort=pushed`)));
     if (lists.every((l) => !l)) throw new Error('GITHUB: GitHub did not give the list just now. Try again in a moment, or use a link instead.');
     projects = lists.flatMap((l) => l || []).filter((p) => !p.fork && !p.archived && p.full_name !== C.repo && !p.name.startsWith('.'))
       .sort((a, b) => new Date(b.pushed_at) - new Date(a.pushed_at));
-    return projects;
+    projectsAt = Date.now(); return projects;
   }
   // Where a project is online: the address set on it, then where Netlify or Cloudflare says it put it, then an address
   // in its description page that carries the project's own name.
@@ -389,7 +391,7 @@
     for (const k of runs?.check_runs || []) {
       const by = k.app?.slug, link = String(k.details_url || '');
       if (by === 'netlify') netlify.push(/\/(?:projects|sites)\/([a-z0-9-]+)/.exec(link)?.[1]);
-      if (by === 'cloudflare-workers-and-pages') pages.push(/([a-z0-9-]+)\.pages\.dev/.exec(k.output?.summary || '')?.[1] || /pages\/view\/([a-z0-9-]+)/.exec(link)?.[1]);
+      if (by === 'cloudflare-workers-and-pages') pages.push(/([a-z0-9-]+)\.pages\.dev/.exec(k.output?.summary || '')?.[1]);
     }
     return [...netlify.filter(Boolean).map((s) => `https://${s}.netlify.app`), ...pages.filter(Boolean).map((s) => `https://${s}.pages.dev`)];
   };
@@ -397,7 +399,8 @@
     const out = [];
     if (/^https:\/\//i.test(p.homepage || '')) out.push(p.homepage);
     if (p.has_pages) out.push(`https://${p.owner.login.toLowerCase()}.github.io/${p.name}/`);
-    out.push(...hostedAt(await github(`repos/${p.full_name}/commits/HEAD/check-runs?per_page=100`)));
+    try { out.push(...hostedAt(await github(`repos/${p.full_name}/commits/HEAD/check-runs?per_page=100`))); }
+    catch (e) { if (!out.length) throw e; }
     if (!out.length) {
       const last = (await github(`repos/${p.full_name}/pulls?state=all&per_page=1`))?.[0];
       if (last?.head?.sha) out.push(...hostedAt(await github(`repos/${p.full_name}/commits/${last.head.sha}/check-runs?per_page=100`)));
@@ -449,7 +452,7 @@
       box.replaceChildren(...hits.map((p) => {
         const there = apps.find((a) => a.github_repo && a.github_repo.toLowerCase() === p.full_name.toLowerCase());
         return el('li', {}, el('div', { class: 'pj' }, el('b', { text: p.name }), p.description ? el('span', { text: p.description }) : null, el('small', { text: `Last changed ${ago(p.pushed_at)}` })),
-          there ? el('span', { class: 'chip on', text: 'Added' })
+          there && !there.removed_at ? el('span', { class: 'chip on', text: 'Added' })
             : el('button', { class: 'btn sm', type: 'button', text: 'Choose', 'aria-label': `Choose ${p.name}`, onclick: () => take(p) }));
       }));
       none.classList.toggle('hide', !!hits.length);
@@ -467,13 +470,16 @@
     put(header('Add an app', '', backBtn()), el('p', { class: 'empty', role: 'status', text: `Looking at ${p.name}…` }));
     let found = [], tried = '';
     try { found = await addressesOf(p); } catch (e) { if (current()) showAsk(p, plain(e)); return; }
-    for (const u of found.slice(0, 3)) {
+    for (const [i, u] of found.slice(0, 3).entries()) {
       if (!current()) return;
       try {
         const d = await withRelease(await probe(u), p);
         if (!current()) return;
-        const second = found.find((x) => x !== u && /\.(netlify\.app|pages\.dev)$/.test(hostOf(x)) && hostOf(x) !== hostOf(d.open_url));
-        return showCheck({ ...d, name: d.name || p.name, mirror_url: d.mirror_url || second || '', github_repo: p.full_name });
+        // a second address is kept only when it opens the same app
+        const next = found.slice(i + 1).find((x) => placeOf(x) !== placeOf(d.open_url));
+        const twin = next ? await probe(next).catch(() => null) : null;
+        if (!current()) return;
+        return showCheck({ ...d, name: d.name || p.name, mirror_url: twin && d.name && twin.name === d.name ? next : '', github_repo: p.full_name });
       } catch (e) { tried = tried || `${u} did not open: ${plain(e)}`; }
     }
     if (current()) showAsk(p, tried);
@@ -550,7 +556,7 @@
         field('icon_url', 'Icon address (optional)', el('input', { type: 'url', placeholder: 'https://', value: d.icon_url || '' }), 'A square picture, 192 pixels or more.'),
         el('label', { class: 'f' }, el('span', { text: 'Colour' }), colour, el('small', { text: 'Behind its first letter when it has no icon.' })),
         field('version_source', 'Updates', pick(d.version_source || 'none', ['file', 'From its version file'], ['github', 'From its GitHub releases'], ['none', 'Not followed'])),
-        field('version_url', 'Version file address', el('input', { type: 'url', placeholder: 'https://', value: d.version_url || '' })),
+        field('version_url', 'Address of its version file', el('input', { type: 'url', placeholder: 'https://', value: d.version_url || '' })),
         field('github_repo', 'GitHub project (optional)', text('github_repo', { placeholder: 'owner/name', autocapitalize: 'off', spellcheck: 'false' })),
         editing ? field('id', 'Link name', text('id', { disabled: true }), 'It cannot change: launchers know the app by it.') : null),
       editing ? null : el('label', { class: 'check' }, (f.listed = el('input', { type: 'checkbox', checked: true })), el('span', { text: 'Show it in the launcher now' })));
@@ -586,7 +592,8 @@
       if (!p.name) return wrong('name', 'Give the app a name.');
       if (!/^https:\/\//.test(p.open_url)) return wrong('open_url', 'The app\u2019s address must start with https://.');
       if (p.version_source === 'file' && !p.version_url) return wrong('version_url', 'Give the version file\u2019s address, or set Updates to Not followed.');
-      if (p.version_source === 'github' && !/^[\w-]+\/[\w.-]+$/.test(p.github_repo)) return wrong('github_repo', 'Write the GitHub project as owner/name.');
+      if ((p.github_repo || p.version_source === 'github') && !/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(p.github_repo)) return wrong('github_repo', 'Write the GitHub project as owner/name.');
+      const mine = addRun, still = () => view === 'edit' && mine === addRun;
       busy(save, async () => {
         const was = save.textContent; save.textContent = 'Saving…';
         try {
@@ -600,8 +607,8 @@
           }
           if (p.version_source !== 'none') { try { await rpc('lx_check_now', { p_app: p.id }); } catch { /* the hourly check will do it */ } }
           toast(editing ? `${p.name} is saved.` : `${p.name} is added${p.listed ? ' and shown in the launcher' : ''}.`);
-          if (view === 'edit') go('apps');
-        } catch (x) { err.textContent = plain(x); save.textContent = was; }
+          if (still()) go('apps'); else if (here('apps')) showApps();
+        } catch (x) { if (!still()) toast(`${p.name} was not saved. ${plain(x)}`, true); err.textContent = plain(x); save.textContent = was; }
       });
     });
     return form;
@@ -693,14 +700,15 @@
       return ((await r.json()).workflow_runs || [])[0] || { none: true };
     } catch { return null; }
   }
-  // Everything in one file, saved where the browser saves downloads.
+  // Everything in one file, saved where the browser saves downloads. Apostrophes are written as \u0027, so nothing
+  // anyone typed in a review can end the quoted text when the file is put back with lx_restore('…').
   async function saveCopy(btn) {
     await busy(btn, async () => {
       btn.textContent = 'Saving…';
       try {
         const made = await rpc('lx_copy_now');
         const data = await rpc('lx_copy_data', { p_id: made.id });
-        const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+        const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1).replace(/'/g, '\\u0027')], { type: 'application/json' }));
         const a = el('a', { href: url, download: `LetxCode copy ${new Date().toISOString().slice(0, 10)}.json` });
         document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
         toast('The copy is saved in your downloads.');
@@ -723,8 +731,8 @@
     const items = [
       row('ok', 'Database', `Answering, version ${s.version}.`),
       row(s.tables_without_rls === 0 && s.api_grants === 0 ? 'ok' : 'bad', 'Security',
-        s.tables_without_rls === 0 && s.api_grants === 0 ? `All ${s.tables} tables have row security, and the public has no rights on any of them.`
-          : `${s.tables_without_rls} table${s.tables_without_rls == 1 ? '' : 's'} without row security and ${s.api_grants} public right${s.api_grants == 1 ? '' : 's'}. Ask Claude to look at this now.`),
+        s.tables_without_rls === 0 && s.api_grants === 0 ? `All ${s.tables} tables are locked, and the public has no rights on any of them.`
+          : `${s.tables_without_rls} table${s.tables_without_rls == 1 ? '' : 's'} not locked and ${s.api_grants} public right${s.api_grants == 1 ? '' : 's'}. Ask Claude to look at this now.`),
       row(s.checks_set_up ? (hours(lxc?.last_run) < 2 ? 'ok' : 'warn') : 'bad', 'Version checks',
         s.checks_set_up ? `Every hour; last ran ${ago(lxc?.last_run)}${lxc?.last_status && lxc.last_status !== 'succeeded' ? ` (${lxc.last_status})` : ''}. Answers are read every minute${col?.last_run ? `, last ${ago(col.last_run)}` : ''}.`
           : 'Not set up on this database.'),
@@ -799,11 +807,12 @@
     const list = el('ul', { class: 'upd-list hide', id: 'updateList' }, ...items.map((t) => el('li', { text: t })));
     const more = items.length ? el('button', { class: 'btn sm ghost', type: 'button', text: 'What\u2019s new', 'aria-expanded': 'false', 'aria-controls': 'updateList',
       onclick: (e) => { const shut = list.classList.toggle('hide'); e.currentTarget.setAttribute('aria-expanded', String(!shut)); } }) : null;
-    const b = el('div', { id: 'update', class: 'update', role: 'status' }, el('p', { text: title }), el('div', { class: 'row' }, more, ...buttons), list);
-    document.body.append(b);
+    const b = el('div', { id: 'update', class: 'update', role: 'region', 'aria-label': 'Engine Room update' }, el('p', { text: title }), el('div', { class: 'row' }, more, ...buttons), list);
+    document.body.prepend(b); $('#say').textContent = title;
     requestAnimationFrame(() => b.classList.add('show'));
     return { b, open: () => { list.classList.remove('hide'); more?.remove(); } };
   }
+  const putAway = () => { $('#update')?.remove(); $('#say').textContent = ''; main.focus({ preventScroll: true }); };
   const notesBetween = (v, from, to) => (Array.isArray(v.notes) ? v.notes : []).filter((n) => newer(n.version, from) && !newer(n.version, to)).flatMap((n) => n.items || []).slice(0, 8);
   async function lookForUpdate() {
     if (document.hidden || refreshing || Date.now() < laterUntil) return;
@@ -811,7 +820,7 @@
     const up = $('#update');
     if (!newer(v.version, APP_VERSION) || up?.dataset.v === v.version || Date.now() < laterUntil) return;
     const { b } = banner('A new version of the Engine Room is ready', notesBetween(v, APP_VERSION, v.version),
-      el('button', { class: 'btn sm ghost', type: 'button', text: 'Later', onclick: () => { laterUntil = Date.now() + 15 * 60000; $('#update')?.remove(); setTimeout(lookForUpdate, 15 * 60000 + 50); } }),
+      el('button', { class: 'btn sm ghost', type: 'button', text: 'Later', onclick: () => { laterUntil = Date.now() + 15 * 60000; putAway(); setTimeout(lookForUpdate, 15 * 60000 + 50); } }),
       el('button', { class: 'btn sm gold', type: 'button', text: 'Refresh', onclick: (e) => refresh(e.currentTarget) }));
     b.dataset.v = v.version;
   }
@@ -843,7 +852,7 @@
     if (just) toast(newer(v.version, APP_VERSION) ? 'The new version is still on its way. Refresh again in a minute.' : `Up to date: version ${APP_VERSION}.`);
     if (seen && newer(APP_VERSION, seen)) {
       const { open } = banner(`Updated to version ${APP_VERSION}`, notesBetween(v, seen, APP_VERSION),
-        el('button', { class: 'btn sm', type: 'button', text: 'Close', onclick: () => $('#update')?.remove() }));
+        el('button', { class: 'btn sm', type: 'button', text: 'Close', onclick: putAway }));
       open();
     }
   }

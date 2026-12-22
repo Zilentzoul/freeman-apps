@@ -53,9 +53,9 @@ Steps 1 to 3 were done on 22 December 2026: sign-ups are off, the owner is **ffg
 ## Keeping it awake and backed up
 
 - `.github/workflows/supabase-keep-awake.yml` reads the app list every other day, so the free project is not paused.
-- **Weekly copies (1.1.0):** the database makes one itself every Sunday (`lx-copy`, in `lx_copies`) and keeps the newest 12, plus the last 3 made by hand. No keys or outside services are needed. A copy holds the apps, versions, ratings and reviews, and the newest 5,000 changes; never the secret key, the owners or address fingerprints.
+- **Weekly copies (1.1.0):** the database makes one itself every Sunday (`lx-copy`, in `lx_copies`) and keeps the newest 12, plus the last 3 made by hand. No keys or outside services are needed. A copy holds the apps, versions, ratings and reviews, and the newest 5,000 changes; never the secret key, the list of owners or address fingerprints. Deleting a review removes it from the kept copies.
 - **Save a copy to this computer** (System check) makes a fresh copy and downloads it. This is what protects against losing the whole project, so the System check asks for a new one after 45 days. The file holds reviews and names people typed: keep it private.
-- **To put a copy back:** in the SQL editor run `select lx_restore('<the file's text>'::jsonb);`. It adds what is missing and never changes what is there. On a new project, run `supabase/schema.sql` first. Devices are remembered by a key kept only in the old project, so on a new one a person could rate an app again.
+- **To put a copy back:** in the SQL editor run `select lx_restore('<the file's text>'::jsonb);`. It adds what is missing and never changes what is there. Written reviews come back under Waiting, so one deleted since is never published again by itself. On a new project, run `supabase/schema.sql` first. Devices are remembered by a key kept only in the old project, so on a new one a person could rate an app again.
 
 ## The Engine Room (part 2, 22 December 2026)
 

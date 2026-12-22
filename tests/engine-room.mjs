@@ -54,6 +54,10 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
       db.calls.push('probe:' + body.url);
       if (/inside/.test(body.url)) return json(400, { error: 'PRIVATE: That address leads to a private or local network, so it cannot be looked up.' });
       if (/offline|gone/.test(body.url)) return json(400, { error: 'UNREACHABLE: That address did not answer.' });
+      if (/half/.test(body.url)) return json(200, { name: 'Half', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
+      if (/twin/.test(body.url)) return json(200, { name: 'Twin', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
+      if (/somebody-else/.test(body.url)) return json(200, { name: 'Other people', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
+      if (/github\.io/.test(body.url)) return json(200, { name: 'Pages one', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
       if (/fka-voxpulse/.test(body.url)) return json(200, { name: 'VoxPulse', tagline: 'Elections', colour: '#0f766e', icon_url: null, open_url: 'https://fka-voxpulse.netlify.app/', version_source: 'none', version_url: null, github_repo: null, version: null, notes: [], found: ['page'] });
       if (/noversion/.test(body.url)) return json(200, { name: 'NoVersion', tagline: 'A plain site', colour: '#aa3355', icon_url: null, open_url: body.url, version_source: 'none', version_url: null, github_repo: null, version: null, notes: [], found: ['page'] });
       return json(200, { name: 'NewApp', tagline: 'Track fees for every pupil', colour: '#0f766e', icon_url: null, open_url: 'https://newapp.example.org/', version_source: 'file', version_url: 'https://newapp.example.org/assets/version.json', github_repo: null, version: '1.3.0', notes: [], found: ['page', 'manifest', 'colour', 'version'] });
@@ -67,13 +71,14 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
     switch (fn) {
       case 'lx_admin_apps': if (db.slowApps) await new Promise((r) => setTimeout(r, 900)); return json(200, db.apps.slice().sort((a, b) => a.position - b.position));
       case 'lx_save_app': {
+        if (db.slowSave) await new Promise((r) => setTimeout(r, 900));
         const p = body.p; let a = db.apps.find((x) => x.id === p.id);
         if (a && p.mode === 'add') return json(400, { code: 'P0001', message: `TAKEN: The link name "${p.id}" is taken. Choose another.` });
         if (!a) { a = { ...p, position: 100, checks: [], stars_n: 0, pending: 0, removed_at: null }; db.apps.push(a); } else Object.assign(a, p);
         return json(200, a);
       }
       case 'lx_copy_now': if (db.copyFails) return json(500, { message: 'down' }); return json(200, { id: 5, at: now, apps: 2, ratings: 3 });
-      case 'lx_copy_data': db.savedCopy = true; return json(200, { what: 'LetxCode copy', version: '1.1.0', made_at: now, apps: db.apps, versions: [], ratings: [{ review: XSS }], activity: [] });
+      case 'lx_copy_data': db.savedCopy = true; return json(200, { what: 'LetxCode copy', version: '1.1.0', made_at: now, apps: db.apps, versions: [], ratings: [{ review: XSS + " It's great'::jsonb); drop table lx_apps; --" }], activity: [] });
       case 'lx_check_now': return json(200, null);
       case 'lx_order_apps': body.p_ids.forEach((id, i) => { db.apps.find((a) => a.id === id).position = (i + 1) * 10; }); return json(200, null);
       case 'lx_set_listed': { const a = db.apps.find((x) => x.id === body.p_app); a.listed = body.p_listed; if (body.p_listed) a.removed_at = null; return json(200, null); }
@@ -117,11 +122,11 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
     const day = (n) => new Date(Date.now() - n * 86400000).toISOString();
     const repo = (o, name, n, x = {}) => ({ name, full_name: `${o}/${name}`, owner: { login: o }, description: null, homepage: null, has_pages: false, fork: false, archived: false, pushed_at: day(n), html_url: `https://github.com/${o}/${name}`, ...x });
     if (path === '/users/Zilentzoul/repos') return gj(r, [repo('Zilentzoul', 'freeman-apps', 0), repo('Zilentzoul', 'newapp', 1, { description: XSS + ' fees' }), repo('Zilentzoul', 'homepage-app', 2, { homepage: 'https://homepage.example.org' }),
-      repo('Zilentzoul', 'lovetoread', 3), repo('Zilentzoul', 'noversion', 4), repo('Zilentzoul', 'offline-app', 5), repo('Zilentzoul', 'a-copy', 6, { fork: true }), repo('Zilentzoul', 'vox-site', 7), repo('Zilentzoul', 'released', 8), ...(db.moreRepos || [])]);
+      repo('Zilentzoul', 'lovetoread', 3), repo('Zilentzoul', 'noversion', 4), repo('Zilentzoul', 'offline-app', 5), repo('Zilentzoul', 'a-copy', 6, { fork: true }), repo('Zilentzoul', 'vox-site', 7), repo('Zilentzoul', 'released', 8), repo('Zilentzoul', 'half', 9), repo('Zilentzoul', 'twin', 10), repo('Zilentzoul', 'pages-one', 11, { has_pages: true }), ...(db.moreRepos || [])]);
     if (path === '/users/LetxCodeHQ/repos') return gj(r, [repo('LetxCodeHQ', '.github', 1), repo('LetxCodeHQ', 'letxcode-website', 9)]);
     const cf = (site, hash = 'ae46cd36') => ({ app: { slug: 'cloudflare-workers-and-pages' }, name: 'Cloudflare Pages', details_url: `https://dash.cloudflare.com/?to=/abc/pages/view/${site}/${hash}`, output: { summary: `Preview URL: https://${hash}.${site}.pages.dev` } });
     const nl = (site) => ({ app: { slug: 'netlify' }, name: `Header rules - ${site}`, details_url: `https://app.netlify.com/projects/${site}/deploys/1`, output: { summary: '' } });
-    const runs = { newapp: [{ app: { slug: 'github-actions' }, name: 'https://evil.pages.dev', details_url: 'https://evil.pages.dev', output: { summary: 'https://evil.pages.dev' } }, cf('newapp'), nl('newapp')], noversion: [cf('noversion')], 'vox-site': [nl('fka-voxpulse')], released: [cf('released-noversion')] };
+    const runs = { newapp: [{ app: { slug: 'github-actions' }, name: 'https://evil.pages.dev', details_url: 'https://evil.pages.dev', output: { summary: 'https://evil.pages.dev' } }, cf('newapp'), nl('newapp')], noversion: [cf('noversion')], 'vox-site': [nl('fka-voxpulse')], released: [cf('released-noversion')], half: [nl('gone-half'), cf('half')], twin: [nl('twin'), cf('somebody-else')], 'pages-one': [] };
     let m;
     if ((m = /^\/repos\/[^/]+\/([^/]+)\/commits\/HEAD\/check-runs$/.exec(path))) return gj(r, { check_runs: runs[m[1]] || [] });
     if (/\/pulls$/.test(path)) return gj(r, []);
@@ -275,8 +280,34 @@ console.log('Engine Room');
   ok(/address/.test(await page.textContent('main form .err')) && await page.evaluate(() => document.querySelector('main details.more').open), 'a mistake under More details opens it and says what is wrong');
   await page.click('text=Back to the apps');
 
+  // second addresses, and apps that share a host
+  await page.click('text=Add an app');
+  const second = () => page.evaluate(() => document.querySelector('[data-k=mirror_url]').value);
+  await page.click('button[aria-label="Choose half"]'); await page.waitForSelector('.preview');
+  ok(/half\.pages\.dev/.test(await page.evaluate(() => document.querySelector('[data-k=open_url]').value)) && await second() === '', 'an address that did not open is never kept as the second one', await second());
+  await page.click('text=Choose another project');
+  await page.click('button[aria-label="Choose twin"]'); await page.waitForSelector('.preview');
+  ok(await second() === '', 'nor is one that opens a different app', await second());
+  db.apps.push({ id: 'vox-pages', name: 'Vox pages', tagline: '', colour: '#123456', icon_url: null, open_url: 'https://zilentzoul.github.io/vox/', listed: true, removed_at: null, position: 60, version_source: 'none', checks: [], stars_n: 0, pending: 0 });
+  await page.reload(); await page.waitForSelector('.apps .app');
+  await page.click('text=Add an app'); await page.click('button[aria-label="Choose pages-one"]');
+  await page.waitForSelector('main form');
+  ok(/Add Pages one/.test(await page.textContent('main form')), 'two apps on the same host with different addresses can both be added');
+  await page.fill('#appName', 'Slow one');
+  await page.click('text=More details'); await page.fill('[data-k=github_repo]', 'not a project');
+  await page.click('main form button[type=submit]');
+  ok(/owner\/name/.test(await page.textContent('main form .err')), 'a mistyped GitHub project is said, not dropped silently');
+  await page.fill('[data-k=github_repo]', 'Zilentzoul/pages-one');
+  db.slowSave = true;
+  await page.click('main form button[type=submit]');
+  await page.click('text=Back to the apps'); await page.click('button[aria-label="Edit TimeMaster"]');
+  await page.fill('#appName', 'Still typing'); await page.waitForTimeout(1300);
+  ok(await page.$('#appName') && await page.inputValue('#appName') === 'Still typing', 'a slow save that finishes later never closes another app you are typing in');
+  db.slowSave = false;
+  await page.click('text=Back to the apps'); await page.waitForSelector('.apps .app');
+
   // an app removed before is brought back, not added again
-  Object.assign(db.apps.find((a) => a.id === 'voxpulse'), { removed_at: new Date().toISOString(), listed: false });
+  Object.assign(db.apps.find((a) => a.id === 'voxpulse'), { removed_at: new Date().toISOString(), listed: false, github_repo: 'Zilentzoul/vox-site' });
   await page.reload(); await page.waitForSelector('.apps .app');
   await page.click('text=Add an app'); await page.click('button[aria-label="Choose vox-site"]');
   await page.click('text=Bring VoxPulse back');
@@ -290,8 +321,16 @@ console.log('Engine Room');
   await page.click('text=Add an app');
   await page.waitForFunction(() => /GitHub/.test(document.querySelector('main .err')?.textContent || ''));
   ok(/25 min/.test(await page.textContent('main .err')) && await page.isVisible('text=Use a link instead'), 'when GitHub has answered too often it says when to try again, and a link still works', await page.textContent('main .err'));
-  db.githubBusy = false; db.githubDown = true;
-  await page.click('main button:has-text("Try again")');
+  db.githubBusy = false;
+  await page.click('main button:has-text("Try again")'); await page.waitForSelector('.projects li');
+  db.githubBusy = true;
+  await page.click('button[aria-label="Choose homepage-app"]');
+  await page.waitForSelector('.preview');
+  ok(true, 'an address already known is used even while GitHub refuses more questions');
+  db.githubBusy = false; await page.reload(); await page.waitForSelector('.apps .app');
+  db.githubDown = true;
+  await page.click('text=Add an app');
+  await page.waitForSelector('main button:has-text("Try again")');
   await page.waitForFunction(() => /could not be reached/.test(document.querySelector('main .err')?.textContent || ''));
   db.githubDown = false; db.slowGithub = true;
   await page.click('main button:has-text("Try again")');
@@ -320,7 +359,7 @@ console.log('Engine Room');
   await page.waitForSelector('.checks li');
   const sys = await page.textContent('.checks');
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-system.png', fullPage: true });
-  ok(/All 10 tables have row security/.test(sys) && /Every hour; last ran just now/.test(sys) && /1 app did not answer its last check/.test(sys) && /Last touched just now/.test(sys), 'System check shows security, version checks, failing apps and keep-awake', sys);
+  ok(/All 10 tables are locked/.test(sys) && /Every hour; last ran just now/.test(sys) && /1 app did not answer its last check/.test(sys) && /Last touched just now/.test(sys), 'System check shows security, version checks, failing apps and keep-awake', sys);
   await page.click('#nav button[data-view=activity]');
   await page.waitForSelector('.acts-list li');
   ok((await page.textContent('.acts-list')).includes('Saved ' + XSS) && !(await page.evaluate(() => window.__pwned)), 'Activity lists changes, as text');
@@ -463,7 +502,8 @@ for (const [opts, want, good, label] of [
   await page.waitForSelector('.apps .app');
   await page.click('#nav button[data-view=system]');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('text=Save a copy to this computer')]);
-  const body = JSON.parse(await readFile(await dl.path(), 'utf8'));
+  const raw = await readFile(await dl.path(), 'utf8'), body = JSON.parse(raw);
+  ok(!raw.includes("'") && /It's great/.test(body.ratings[0].review), 'the file has no bare apostrophe, so a review can never break out of the command that puts it back');
   ok(/^LetxCode copy \d{4}-\d\d-\d\d\.json$/.test(dl.suggestedFilename()) && body.what === 'LetxCode copy' && body.apps.length === 2 && db.calls.includes('lx_copy_data:{"p_id":5}'), 'one button saves a copy of everything to the computer', dl.suggestedFilename());
   await page.waitForFunction(() => /You saved one to a computer just now/.test(document.querySelector('.checks')?.textContent || ''));
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-system.png', fullPage: true });
@@ -471,6 +511,19 @@ for (const [opts, want, good, label] of [
   await page.click('text=Save a copy to this computer');
   await page.waitForSelector('.toast.bad.show');
   ok(await page.isEnabled('text=Save a copy to this computer'), 'a copy that fails says so and the button works again');
+  await ctx.close();
+}
+for (const w of [320, 390, 1440]) { // the banner never hides what is under it on a phone
+  const { ctx, page } = await open(w);
+  await page.route('**/engine/version.json*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ version: '9.0.0', notes: [{ version: '9.0.0', items: ['New'] }] }) }));
+  await page.reload(); await signIn(page); await page.waitForSelector('.apps .app');
+  await page.waitForSelector('#update.show'); await page.waitForTimeout(500);
+  const hidden = await page.evaluate(() => { const u = document.querySelector('#update').getBoundingClientRect();
+    return [...document.querySelectorAll('.top button:not(.hide), .nav button')].filter((b) => { const r = b.getBoundingClientRect(); return r.left < u.right && r.right > u.left && r.top < u.bottom && r.bottom > u.top; }).length; });
+  ok(hidden === 0 && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${w}px: the banner covers no button`, String(hidden));
+  ok(/new version/i.test(await page.textContent('#say')), 'and a screen reader is told');
+  await page.click('#update >> text=Later');
+  ok(await page.evaluate(() => document.activeElement?.id === 'main'), 'and the keyboard stays on the page after Later');
   await ctx.close();
 }
 { // the update banner

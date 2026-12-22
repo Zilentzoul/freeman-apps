@@ -306,11 +306,12 @@ do $$ begin for i in 1..20 loop perform lx_make_copy('weekly'); end loop; end $$
 do $$ begin for i in 1..5 loop perform lx_make_copy('manual'); end loop; end $$;
 select t_ok((select count(*) filter (where kind = 'weekly') = 12 and count(*) filter (where kind = 'manual') = 3 from lx_copies), 'the newest 12 weekly and 3 by hand are kept, so it never fills up and the button never pushes out the weekly ones');
 -- the point of a copy: everything can be put back
-create temp table t_was as select (select jsonb_agg(to_jsonb(a) order by id) from lx_apps a) apps, (select jsonb_agg(to_jsonb(r) - 'ip_hash' order by id) from lx_ratings r) ratings;
+create temp table t_was as select (select jsonb_agg(to_jsonb(a) order by id) from lx_apps a) apps, (select jsonb_agg(to_jsonb(r) - 'ip_hash' - 'status' order by id) from lx_ratings r) ratings;
 delete from lx_apps;
 select t_ok((select count(*) from lx_ratings) = 0, '(every app and rating is lost)');
 select lx_restore((select d from t_data));
-select t_ok((select (select jsonb_agg(to_jsonb(a) order by id) from lx_apps a) = apps and (select jsonb_agg(to_jsonb(r) - 'ip_hash' order by id) from lx_ratings r) = ratings from t_was), 'putting the copy back restores every app and rating exactly');
+select t_ok((select (select jsonb_agg(to_jsonb(a) order by id) from lx_apps a) = apps and (select jsonb_agg(to_jsonb(r) - 'ip_hash' - 'status' order by id) from lx_ratings r) = ratings from t_was), 'putting the copy back restores every app and rating exactly');
+select t_ok((select count(*) from lx_ratings where status = 'published' and review <> '') = 0 and (select count(*) from lx_ratings where status = 'pending') > 0, 'but written reviews wait to be looked at again, in case one was hidden or deleted after the copy');
 update lx_apps set name = 'Changed since' where id = 'voxpulse';
 select lx_restore((select d from t_data));
 select t_ok((select name from lx_apps where id = 'voxpulse') = 'Changed since', 'putting it back only adds what is missing: it never undoes newer work');
@@ -328,3 +329,13 @@ select t_as('authenticated', null, 'felix@example.com');
 select t_ok((lx_save_app('{"mode":"add","id":"from-github","name":"From GitHub","open_url":"https://from-github.pages.dev","version_source":"none","github_repo":"Zilentzoul/from-github"}')->>'github_repo') = 'Zilentzoul/from-github', 'so the Engine Room can say it is already added');
 select t_ok((lx_save_app('{"id":"from-github","name":"From GitHub","open_url":"https://from-github.pages.dev","version_source":"none","github_repo":"not a project"}')->>'github_repo') is null, 'and something that is not a project name is not kept');
 reset role;
+
+\echo '── a deleted review is gone from the copies too'
+reset role;
+insert into lx_ratings (app_id, device_hash, stars, review, status) values ('voxpulse', 'with-number', 1, 'Call me on 024 000 0000', 'published'), ('voxpulse', 'keeps', 5, 'Kept words', 'published');
+select lx_make_copy('weekly'), lx_make_copy('manual');
+create temp table t_del as select id from lx_ratings where device_hash = 'with-number'; grant select on t_del to authenticated;
+select t_as('authenticated', null, 'felix@example.com');
+select lx_moderate((select array_agg(id) from t_del), 'delete');
+reset role;
+select t_ok((select count(*) from lx_copies where data::text like '%024 000 0000%') = 0 and (select count(*) from lx_copies where data::text like '%Kept words%') >= 2, 'its words are in none of them, and the others still are');

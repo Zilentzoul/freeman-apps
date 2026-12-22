@@ -133,7 +133,7 @@ grant execute on function public.lx_activity_list(int, text, text), public.lx_sy
 -- ─────────────────────────── Weekly copies (1.1.0) ───────────────────────────
 -- Made inside the database every Sunday, so nothing has to be set up anywhere else. A copy can also be saved to a
 -- computer from the System check, which is what protects against losing the whole project.
--- It never holds the secret key, the owners, or the fingerprint of anyone's address.
+-- It never holds the secret key, the list of owners, or the fingerprint of anyone's address.
 
 create or replace function public.lx_make_copy(p_kind text) returns bigint
 language plpgsql security definer set search_path = public as $$
@@ -152,6 +152,30 @@ begin
     select id from (select id, kind, row_number() over (partition by kind order by id desc) n from lx_copies) x
     where n > case kind when 'weekly' then 12 else 3 end);
   return v_id;
+end $$;
+
+-- Deleting a review removes it from the kept copies too.
+create or replace function public.lx_moderate(p_ids bigint[], p_action text) returns int
+language plpgsql security definer set search_path = public as $$
+declare v_who text := lx_need_owner(); v_n int; v_app text;
+begin
+  if p_ids is null or cardinality(p_ids) not between 1 and 200 then raise exception 'BAD_INPUT: Choose from 1 to 200 reviews.'; end if;
+  if p_action not in ('publish', 'hide', 'delete') then raise exception 'BAD_INPUT: Publish, Hide or Delete.'; end if;
+  -- 1.0.3: the change is kept with its app, when the reviews are all of one app
+  select case when count(distinct app_id) = 1 then min(app_id) end into v_app from lx_ratings where id = any(p_ids);
+  if p_action = 'delete' then
+    delete from lx_ratings where id = any(p_ids);
+    get diagnostics v_n = row_count;
+    -- 1.1.0: deleted means gone, so it leaves the kept copies as well
+    update lx_copies set data = jsonb_set(data, '{ratings}', (select coalesce(jsonb_agg(x), '[]'::jsonb)
+        from jsonb_array_elements(data->'ratings') x where not (x->>'id')::bigint = any(p_ids)))
+      where exists (select 1 from jsonb_array_elements(data->'ratings') x where (x->>'id')::bigint = any(p_ids));
+  else
+    update lx_ratings set status = case p_action when 'publish' then 'published' else 'hidden' end where id = any(p_ids);
+    get diagnostics v_n = row_count;
+  end if;
+  perform lx_log(v_who, 'moderate', v_app, jsonb_build_object('action', p_action, 'ids', to_jsonb(p_ids), 'count', v_n));
+  return v_n;
 end $$;
 
 create or replace function public.lx_copy_now() returns jsonb
@@ -174,7 +198,8 @@ begin
   return v;
 end $$;
 
--- Puts back what is missing and never changes what is there. Run from the SQL editor only: nobody can call it online.
+-- Puts back what is missing and never changes what is there. Written reviews come back as waiting, since one may have
+-- been hidden or deleted after the copy was made. Run from the SQL editor only: nobody can call it online.
 create or replace function public.lx_restore(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare n_apps int; n_ver int; n_rat int; n_act int;
@@ -190,7 +215,8 @@ begin
     (select max((r->>'id')::bigint) from jsonb_array_elements(coalesce(p->'ratings', '[]')) r), 1));
   insert into lx_ratings (id, app_id, device_hash, stars, review, name, status, changes_day, changes, created_at, updated_at)
     select case when exists (select 1 from lx_ratings o where o.id = x.id) then nextval(pg_get_serial_sequence('public.lx_ratings', 'id')) else x.id end,
-           x.app_id, x.device_hash, x.stars, x.review, x.name, x.status, x.changes_day, x.changes, x.created_at, x.updated_at
+           x.app_id, x.device_hash, x.stars, x.review, x.name,
+           case when x.status = 'published' and x.review <> '' then 'pending' else x.status end, x.changes_day, x.changes, x.created_at, x.updated_at
     from jsonb_populate_recordset(null::lx_ratings, coalesce(p->'ratings', '[]')) x
     where exists (select 1 from lx_apps a where a.id = x.app_id)
       and not exists (select 1 from lx_ratings o where o.app_id = x.app_id and o.device_hash = x.device_hash);
