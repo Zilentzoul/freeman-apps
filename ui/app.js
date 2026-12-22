@@ -3,11 +3,11 @@
 const { invoke } = window.__TAURI__.core;
 const $ = s => document.querySelector(s);
 const SITE = 'https://letxcode.netlify.app';
-let apps = [], installed = {}, busy = false, checkedAt = 0;
+let apps = [], installed = {}, busy = false, checkedAt = 0, online = false;
 const info = {};   // id -> { version, built, notes } from the app's own version.json
 
 const keep = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
-let view = keep.get('lx-view', 'grid'), sort = keep.get('lx-sort', 'name'), query = '';
+let view = keep.get('lx-view', 'grid'), sort = keep.get('lx-sort', 'order'), query = '';
 const seen = (s => s && typeof s === 'object' && !Array.isArray(s) ? s : {})(keep.get('lx-seen', {}));   // id -> the version of the app the person last saw here
 const cardOf = id => document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
 
@@ -56,7 +56,8 @@ const openApp = (a, card, extra, keepNew) => { if (!keepNew) markSeen(a); act(ca
 const updateApp = (a, card) => { const v = info[a.id] && info[a.id].version;
   act(card, async () => { await invoke('refresh_app', { id: a.id }); await invoke('open_app', { id: a.id, name: a.name, url: a.open }); markSeen(a); },
     `${a.name} is updated${v ? ' to ' + v : ''} and open in its own window.`); };
-const install = (a, card) => act(card, () => invoke('install', { item: a, desktop: $('#desktop').checked }), `${a.name} is installed. Open it from here or from the Start menu.`);
+// a new install is the newest version, so it never starts out saying Update ready
+const install = (a, card) => act(card, async () => { await invoke('install', { item: a, desktop: $('#desktop').checked }); markSeen(a); }, `${a.name} is installed. Open it from here or from the Start menu.`);
 async function uninstall(a, card) {
   if (await confirmBox(`Uninstall ${a.name}?`, `This removes ${a.name}'s Start menu entry and desktop icon, and signs you out of it on this computer. Your school's data stays safe online.`, `Uninstall ${a.name}`))
     act(card, () => invoke('uninstall', { id: a.id }), `${a.name} is uninstalled.`);
@@ -134,6 +135,7 @@ function card(a) {
       el('div', { class: 'nm' }, el('h3', {}, a.name), el('span', { class: 'by' }, 'by LetxCode')),
       el('p', { class: 'tagline' }, a.tagline || ''))),
     el('span', { class: 'chip' + (isIn ? ' on' : '') }, isIn ? 'Installed' : 'Not installed'),
+    ...(a.gone ? [el('p', { class: 'offlist' }, 'No longer offered by LetxCode. It still opens here while its website is up.')] : []),
     el('p', { class: 'desc' }, ''),
     el('p', { class: 'msg', role: 'status' }),
     el('div', { class: 'acts' }, primary,
@@ -161,8 +163,14 @@ function paintInfo(a, c = cardOf(a.id)) {
   if (i) {
     if (i.built) desc.append(`Last updated: ${day(i.built)}. `);
     if (i.notes.length) desc.append(el('button', { class: 'mono-link', type: 'button', onclick: () => showNotes(a) }, nw ? 'What\u2019s new' : 'Release notes'));
-  } else desc.append('Always the newest version: it opens the live website.');
+  } else if (!a.gone) desc.append('Always the newest version: it opens the live website.');
 }
+
+// 1.6.0: an installed app that is no longer on the list keeps a card, so it can still be opened and uninstalled. Only a
+// list read just now can say it is no longer offered; the saved one may simply be old.
+const known = (s => s && typeof s === 'object' && !Array.isArray(s) ? s : {})(keep.get('lx-known', {}));   // id -> how its card looked
+const offList = () => Object.entries(installed).filter(([id, r]) => !apps.some(a => a.id === id) && r && r.open)
+  .map(([id, r]) => ({ colour: '', icon: '', tagline: '', ...known[id], id, name: r.name || id, open: r.open, links: [], gone: online }));
 
 function render() {
   closeMenu();
@@ -170,9 +178,10 @@ function render() {
   document.body.classList.toggle('list', view === 'list');
   $('#view-grid').setAttribute('aria-pressed', String(view === 'grid')); $('#view-list').setAttribute('aria-pressed', String(view === 'list'));
   $('#count').textContent = `${apps.length} app${apps.length === 1 ? '' : 's'}`;
-  if (!apps.length) { main.replaceChildren(el('p', { class: 'empty' }, 'No apps to show yet. Check your connection and press Check for new apps.')); return; }
-  let list = apps.filter(a => !q || `${a.name} ${a.tagline || ''}`.toLowerCase().includes(q));
-  list.sort((x, y) => sort === 'name-desc' ? y.name.localeCompare(x.name) : sort === 'new' ? (isNew(y) - isNew(x)) || x.name.localeCompare(y.name) : x.name.localeCompare(y.name));
+  const all = [...apps, ...offList()];
+  if (!all.length) { main.replaceChildren(el('p', { class: 'empty' }, online ? 'No apps are offered just now. New ones appear here by themselves.' : 'No apps to show yet. Check your connection and press Check for new apps.')); return; }
+  let list = all.filter(a => !q || `${a.name} ${a.tagline || ''}`.toLowerCase().includes(q));
+  if (sort !== 'order') list.sort((x, y) => sort === 'name-desc' ? y.name.localeCompare(x.name) : sort === 'new' ? (isNew(y) - isNew(x)) || x.name.localeCompare(y.name) : x.name.localeCompare(y.name));
   if (!list.length) { main.replaceChildren(el('p', { class: 'empty' }, `No app matches "${query.trim()}".`)); return; }
   const groups = [['Installed', list.filter(a => installed[a.id])], ['Not installed', list.filter(a => !installed[a.id])]].filter(g => g[1].length);
   main.replaceChildren(...groups.flatMap(([t, g]) => [el('h2', { class: 'sec' }, `${t} (${g.length})`), el('ul', { class: 'grid' }, ...g.map(card))]));
@@ -180,9 +189,11 @@ function render() {
 
 async function reloadState() { const s = await invoke('state'); installed = s.installed || {}; $('#ver').textContent = `LetxCode Apps ${s.version}`; render(); }
 
+// What is known of an app's version: from the list first, then from the app's own version file, which is never older.
+function learn(a, i) { info[a.id] = i; if (!seen[a.id]) { seen[a.id] = i.version; keep.set('lx-seen', seen); } }
 async function loadInfo() {
   await Promise.all(apps.filter(a => a.version_url).map(async a => {
-    try { const i = await invoke('app_info', { url: a.version_url }); if (!i) return; info[a.id] = i; if (!seen[a.id]) { seen[a.id] = i.version; keep.set('lx-seen', seen); } paintInfo(a); } catch { /* offline: the card says it opens the live site */ }
+    try { const i = await invoke('app_info', { url: a.version_url }); if (!i) return; learn(a, i); paintInfo(a); } catch { /* offline: the card says it opens the live site */ }
   }));
   if (sort === 'new') render();
 }
@@ -191,11 +202,13 @@ async function loadCatalog() {
   const r0 = $('#refresh'); r0.disabled = true; r0.classList.add('spin');
   try {
     const r = await invoke('catalog');
-    apps = r.catalog.apps || [];
+    apps = r.catalog.apps || []; online = r.source === 'online';
+    for (const a of apps) { if (a.info && (!info[a.id] || newer(a.info.version, info[a.id].version))) learn(a, a.info); known[a.id] = { icon: a.icon, colour: a.colour, tagline: a.tagline }; }
+    keep.set('lx-known', known);
     const src = $('#source');
     if (r.source === 'online') src.classList.add('hide');
     else { src.textContent = r.source === 'saved' ? 'Offline: showing the list of apps saved last time.' : 'Offline: showing the list of apps this version came with.'; src.classList.remove('hide'); }
-  } catch { apps = []; }
+  } catch { apps = []; online = false; }
   finally { r0.disabled = false; r0.classList.remove('spin'); }
   await reloadState(); checkedAt = Date.now(); tick();
   loadInfo();

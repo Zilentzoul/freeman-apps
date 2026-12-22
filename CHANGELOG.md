@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.6.0] - 2026-12-22
+- **New apps now appear by themselves.** The launcher reads the same list LetxCode keeps in its Engine Room, so an app added there is in every launcher the next time it opens or **Refresh** is pressed. Until now it read a fixed list, and only TimeMaster and VoxPulse ever showed.
+- Apps get their own icon in the Start menu, on the taskbar and on the desktop, made from the picture on their website (PNG, JPEG or WebP).
+- An app that moves to a new address opens there from the Start menu too, and two apps with the same name each keep their own shortcut.
+- An installed app that LetxCode stops offering keeps its card, so you can still open it and uninstall it.
+- Without a connection you see the list saved last time. **Our order** in Sort shows the apps as LetxCode arranged them.
+
+## Engine Room 1.1.2 and database 1.1.1 - 2026-12-22
+- System check shows the last keep-awake visit from the database itself. It asked GitHub before, which answers only about 60 questions an hour, so it could say "GitHub could not be asked just now".
+
 ## Engine Room 1.1.1 - 2026-12-22
 - When you add an app with a very long title, its card uses just the name before the colon.
 

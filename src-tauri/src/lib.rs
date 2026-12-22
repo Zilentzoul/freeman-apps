@@ -11,7 +11,10 @@ use std::{collections::BTreeMap, fs, path::PathBuf, time::Duration};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
-const CATALOG_URLS: [&str; 2] = ["https://ffasante.netlify.app/apps.json", "https://ffasante.pages.dev/apps.json"];
+/// 1.6.0: the list of apps, as the Engine Room keeps it. The key is the public one: all it can do is read this list and
+/// send ratings. Before 1.6.0 the list was a fixed file, so an app added in the Engine Room never appeared here.
+const LIST_URL: &str = "https://vzxizzehiqqtnurjqzoj.supabase.co/rest/v1/rpc/lx_catalog";
+const LIST_KEY: &str = "sb_publishable_SCdMt23EPCTyw6e_gjQIVQ_VWuiPhIP";
 /// Where installers may come from: this repository, and the LetxCode organisation's copy if it moves there.
 /// The repositories an update may come from (owner, name), checked on the parsed address, after `..` and `%2e%2e`
 /// are resolved: a plain prefix test let `…/releases/../../../someone-else/…` through (1.3.1).
@@ -67,6 +70,8 @@ struct App {
     #[serde(default)] mirror: String,
     #[serde(default)] version_url: String,
     #[serde(default)] links: Vec<Link>,
+    /// 1.6.0: its version and notes as the database last read them, shown until its own version file answers.
+    #[serde(default)] info: Option<AppInfo>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -223,21 +228,86 @@ fn build_window(app: &AppHandle, label: &str, id: &str, name: &str, url: &str) -
     b.build().map(|_| ()).map_err(e)
 }
 
+/// At most `max` bytes of an answer, or nothing when it is longer.
+async fn body_of(mut r: reqwest::Response, max: usize) -> Option<Vec<u8>> {
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = r.chunk().await.ok()? { buf.extend_from_slice(&chunk); if buf.len() > max { return None; } }
+    Some(buf)
+}
+
+async fn read_list() -> Option<Catalog> {
+    let r = client().ok()?.post(LIST_URL).header("apikey", LIST_KEY).header("Content-Type", "application/json").body("{}").send().await.ok()?;
+    if !r.status().is_success() { return None; }
+    from_database(&serde_json::from_slice(&body_of(r, 2 * 1024 * 1024).await?).ok()?)
+}
+
+/// 1.6.0: the database's list as this program uses it. Only plain ids, secure (https) addresses and plain text come
+/// through; an app without a usable id, name or address is left out, and the rest still show.
+fn from_database(v: &serde_json::Value) -> Option<Catalog> {
+    let text = |a: &serde_json::Value, k: &str, max: usize| a.get(k).and_then(|x| x.as_str()).map(|x| plain(x, max)).unwrap_or_default();
+    let https = |a: &serde_json::Value, k: &str| { let u = text(a, k, 2000); if u.parse::<tauri::Url>().map(|p| p.scheme() == "https" && p.host_str().is_some()).unwrap_or(false) { u } else { String::new() } };
+    let mut apps: Vec<App> = Vec::new();
+    for a in v.get("apps")?.as_array()?.iter().take(500) {
+        let (id, name, open) = (text(a, "id", 60), text(a, "name", 40), https(a, "open_url"));
+        if !plain_id(&id) || name.is_empty() || open.is_empty() || apps.iter().any(|x| x.id == id) { continue; }
+        let c = text(a, "colour", 7).to_ascii_lowercase();
+        let colour = if c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|x| x.is_ascii_hexdigit()) { c } else { "#3b4fd8".into() };
+        apps.push(App { id, name, tagline: text(a, "tagline", 90), colour, icon: https(a, "icon_url"), ico: String::new(), open,
+            mirror: https(a, "mirror_url"), version_url: https(a, "version_url"), links: vec![], info: info_of(a) });
+    }
+    Some(Catalog { updated: text(v, "checked_at", 10), apps })
+}
+
+/// 1.6.0: an app that moved opens at its new address from the Start menu as well. True when something changed.
+fn follow_addresses(s: &mut State, cat: &Catalog) -> bool {
+    let mut changed = false;
+    for a in &cat.apps {
+        if let Some(r) = s.installed.get_mut(&a.id) {
+            if r.open != a.open || r.mirror != a.mirror { r.open = a.open.clone(); r.mirror = a.mirror.clone(); changed = true; }
+        }
+    }
+    changed
+}
+
+/// 1.6.0: the name an app's shortcut goes by: its own, or with its id when another installed app has the same name.
+fn own_name(s: &State, id: &str, name: &str) -> String {
+    let taken = s.installed.iter().any(|(i, r)| i != id && link_name(&r.name).eq_ignore_ascii_case(&link_name(name)));
+    if taken { format!("{name} ({id})") } else { name.to_string() }
+}
+
+/// 1.6.0: an app's own picture (PNG, JPEG, WebP or a Windows icon) as a Windows icon, in the sizes the Start menu, the
+/// taskbar and the desktop ask for. A picture that is not square is centred, never stretched. None when it cannot be read.
+fn to_ico(bytes: &[u8]) -> Option<Vec<u8>> {
+    use image::{codecs::ico::{IcoEncoder, IcoFrame}, imageops::{overlay, resize, FilterType}, ExtendedColorType, ImageReader, Limits, RgbaImage};
+    if is_ico(bytes) { return Some(bytes.to_vec()); }
+    let mut r = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut lim = Limits::default(); lim.max_image_width = Some(4096); lim.max_image_height = Some(4096); lim.max_alloc = Some(96 * 1024 * 1024);
+    r.limits(lim);
+    let pic = r.decode().ok()?.to_rgba8();
+    let side = pic.width().max(pic.height());
+    if side == 0 { return None; }
+    let mut square = RgbaImage::new(side, side);
+    overlay(&mut square, &pic, ((side - pic.width()) / 2) as i64, ((side - pic.height()) / 2) as i64);
+    let frames = [256u32, 64, 48, 32, 16].iter().map(|n| {
+        let s = resize(&square, *n, *n, FilterType::Lanczos3);
+        IcoFrame::as_png(s.as_raw(), *n, *n, ExtendedColorType::Rgba8).ok()
+    }).collect::<Option<Vec<_>>>()?;
+    let mut out = Vec::new();
+    IcoEncoder::new(&mut out).encode_images(&frames).ok()?;
+    Some(out)
+}
+
 // ---------------- Commands the window calls ----------------
 
 #[tauri::command]
 async fn catalog(app: AppHandle) -> Res<CatalogAnswer> {
-    let c = client()?;
-    for u in CATALOG_URLS {
-        if let Ok(r) = c.get(u).send().await {
-            if r.status().is_success() {
-                if let Ok(cat) = r.json::<Catalog>().await {
-                    if !cat.apps.is_empty() {
-                        if let Ok(d) = data_dir(&app) { let _ = fs::write(d.join("catalog.json"), serde_json::to_vec(&cat).unwrap_or_default()); }
-                        return Ok(CatalogAnswer { catalog: cat, source: "online" });
-                    }
-                }
-            }
+    // the database, once more if the first try is cut off, then the list saved last time, then the one in the program
+    for _ in 0..2 {
+        if let Some(cat) = read_list().await {
+            if let Ok(d) = data_dir(&app) { let _ = fs::write(d.join("catalog.json"), serde_json::to_vec(&cat).unwrap_or_default()); }
+            let mut s = load_state(&app);
+            if follow_addresses(&mut s, &cat) { let _ = save_state(&app, &s); }
+            return Ok(CatalogAnswer { catalog: cat, source: "online" });
         }
     }
     if let Some(cat) = data_dir(&app).ok().and_then(|d| fs::read(d.join("catalog.json")).ok()).and_then(|b| serde_json::from_slice::<Catalog>(&b).ok()) {
@@ -252,19 +322,21 @@ struct StateAnswer { installed: BTreeMap<String, Installed>, version: &'static s
 #[tauri::command]
 fn state(app: AppHandle) -> StateAnswer { StateAnswer { installed: load_state(&app).installed, version: env!("CARGO_PKG_VERSION") } }
 
-/// 1.4.0: an app's version.json, read with care: https only, redirects only to https (at most 3), and at most 64 KB.
-async fn small_json(url: &str) -> Option<serde_json::Value> {
-    if !url.starts_with("https://") { return None; }
-    let c = reqwest::Client::builder()
+/// Follows a redirect only to another https address, at most 3 times.
+fn secure_client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .user_agent(concat!("LetxCodeApps/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::custom(|a| if a.url().scheme() == "https" && a.previous().len() < 3 { a.follow() } else { a.stop() }))
-        .build().ok()?;
-    let mut r = c.get(format!("{url}?v={}", now())).send().await.ok()?;
+        .build().ok()
+}
+
+/// 1.4.0: an app's version.json, read with care: https only, redirects only to https (at most 3), and at most 64 KB.
+async fn small_json(url: &str) -> Option<serde_json::Value> {
+    if !url.starts_with("https://") { return None; }
+    let r = secure_client()?.get(format!("{url}?v={}", now())).send().await.ok()?;
     if !r.status().is_success() || r.url().scheme() != "https" { return None; }
-    let mut buf: Vec<u8> = Vec::new();
-    while let Some(chunk) = r.chunk().await.ok()? { buf.extend_from_slice(&chunk); if buf.len() > 64 * 1024 { return None; } }
-    serde_json::from_slice(&buf).ok()
+    serde_json::from_slice(&body_of(r, 64 * 1024).await?).ok()
 }
 
 #[tauri::command]
@@ -275,9 +347,9 @@ async fn app_version(url: String) -> Option<String> {
 
 /// 1.4.0: what an app's card shows: its live version, the day it was built and its latest notes, read from the app's
 /// own version.json. Only plain text, cut to size: at most 3 versions, 6 lines each, 300 characters a line.
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct Note { version: String, items: Vec<String> }
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct AppInfo { version: String, built: String, notes: Vec<Note> }
 
 // No control characters and no bidirectional formatting marks (they can make text read in a different order).
@@ -305,33 +377,33 @@ async fn install(app: AppHandle, item: App, desktop: bool) -> Res<()> {
     if !item.open.starts_with("https://") { return Err("This app's address is not a secure (https) address.".into()); }
     let ico = icon_path(&app, &item.id)?;
     let mut got: Option<Vec<u8>> = None;
-    if item.ico.starts_with("https://") {
-        let c = client()?;
-        let mut urls = vec![item.ico.clone()];
-        if let Some(m) = mirror_of(&item.ico) { urls.push(m); }
+    // TimeMaster and VoxPulse come with their icons; any other app's is made from its own picture (1.6.0)
+    if let Some(b) = built_in_ico(&item.id) { got = Some(b.to_vec()); }
+    let mut urls: Vec<String> = Vec::new();
+    for u in [&item.ico, &item.icon] { if u.starts_with("https://") { urls.push(u.clone()); if let Some(m) = mirror_of(u) { urls.push(m); } } }
+    if got.is_none() {
         for u in urls {
-            if let Ok(r) = c.get(&u).send().await {
-                if r.status().is_success() {
-                    if let Ok(b) = r.bytes().await {
-                        if is_ico(&b) { got = Some(b.to_vec()); break; }
-                    }
-                }
-            }
+            let Some(r) = secure_client().map(|c| c.get(&u)) else { break };
+            let Ok(r) = r.send().await else { continue };
+            if !r.status().is_success() || r.url().scheme() != "https" { continue; }
+            let Some(b) = body_of(r, 4 * 1024 * 1024).await else { continue };
+            // resizing takes a moment: done off the main thread, so the window keeps answering
+            if let Ok(Some(i)) = tauri::async_runtime::spawn_blocking(move || to_ico(&b)).await { got = Some(i); break; }
         }
     }
-    if got.is_none() { got = built_in_ico(&item.id).map(|b| b.to_vec()); }
     if let Some(b) = got {
         if let Some(p) = ico.parent() { fs::create_dir_all(p).map_err(e)?; }
         fs::write(&ico, &b).map_err(e)?;
     }
     let icon = ico.exists().then_some(&ico);
     let menu = start_menu_dir().ok_or("The Start menu folder was not found.")?;
-    make_shortcut(&menu.join(link_name(&item.name)), &item.id, &item.name, icon)?;
-    if desktop {
-        if let Some(d) = desktop_dir() { make_shortcut(&d.join(link_name(&item.name)), &item.id, &item.name, icon)?; }
-    }
     let mut s = load_state(&app);
-    s.installed.insert(item.id.clone(), Installed { name: item.name, open: item.open, mirror: item.mirror, desktop, installed: now() });
+    let name = own_name(&s, &item.id, &item.name);
+    make_shortcut(&menu.join(link_name(&name)), &item.id, &name, icon)?;
+    if desktop {
+        if let Some(d) = desktop_dir() { make_shortcut(&d.join(link_name(&name)), &item.id, &name, icon)?; }
+    }
+    s.installed.insert(item.id.clone(), Installed { name, open: item.open, mirror: item.mirror, desktop, installed: now() });
     save_state(&app, &s)
 }
 
@@ -599,5 +671,51 @@ mod tests {
     #[test] fn main_window_made_only_when_wanted() { let c: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap(); let w = &c["app"]["windows"][0]; assert_eq!(w["label"], "main"); assert_eq!(w["create"], false); }
     #[test] fn one_window_per_app() { assert!(claim("app-t1")); assert!(!claim("app-t1")); release("app-t1"); assert!(claim("app-t1")); release("app-t1"); }
     #[test] fn failed_opening_can_be_tried_again() { assert!(claimed("app-t2", || Err("no".into())).is_err()); let mut ran = false; assert!(claimed("app-t2", || { ran = true; Ok(()) }).is_ok()); assert!(ran); let mut again = false; assert!(claimed("app-t2", || { again = true; Ok(()) }).is_ok()); assert!(!again); release("app-t2"); }
+    /// 1.6.0: the list comes from the LetxCode database, as the Engine Room keeps it. Fails on 1.5.1 (a fixed list).
+    #[test] fn database_list_becomes_the_catalog() {
+        let v = serde_json::json!({ "apps": [
+            { "id": "sankofa-schools", "name": "Sankofa\u{202E} Schools", "tagline": "One place", "colour": "#1F2A44", "icon_url": "https://s.example/icon-512.png", "open_url": "https://s.example/", "mirror_url": null,
+              "version_url": "https://s.example/assets/version.json", "version": "0.8.0", "built": "", "notes": [{ "version": "0.8.0", "date": "", "items": ["Results"] }], "stars_avg": null },
+            { "id": "../evil", "name": "x", "open_url": "https://x.example" },
+            { "id": "plain-http", "name": "x", "open_url": "http://x.example" },
+            { "id": "no-name", "name": " ", "open_url": "https://x.example" },
+            { "id": "bare-app", "name": "Bare", "open_url": "https://b.example", "icon_url": "http://b.example/i.png", "colour": "red", "version_url": "http://b.example/v.json" },
+            { "id": "bare-app", "name": "Twice", "open_url": "https://c.example" } ], "removed": [] });
+        let c = from_database(&v).unwrap();
+        assert_eq!(c.apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["sankofa-schools", "bare-app"]);
+        let s = &c.apps[0];
+        assert_eq!((s.name.as_str(), s.colour.as_str(), s.open.as_str(), s.mirror.as_str()), ("Sankofa Schools", "#1f2a44", "https://s.example/", ""));
+        assert_eq!((s.icon.as_str(), s.version_url.as_str()), ("https://s.example/icon-512.png", "https://s.example/assets/version.json"));
+        let i = s.info.as_ref().unwrap(); assert_eq!(i.version, "0.8.0"); assert_eq!(i.notes[0].items, ["Results"]);
+        let b = &c.apps[1]; assert!(b.icon.is_empty() && b.version_url.is_empty() && b.info.is_none()); assert_eq!(b.colour, "#3b4fd8");
+        assert!(from_database(&serde_json::json!({ "message": "paused" })).is_none());
+        assert!(from_database(&serde_json::json!({ "apps": [] })).unwrap().apps.is_empty(), "an empty list is an answer, not a failure");
+        // what is saved for offline use reads back whole
+        let again: Catalog = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap(); assert_eq!(again.apps.len(), 2); assert!(again.apps[0].info.is_some());
+    }
+    /// 1.6.0: an app's own picture becomes the Windows icon, in the sizes Windows asks for.
+    #[test] fn a_picture_becomes_a_windows_icon() {
+        let png = |w: u32, h: u32| { let mut b = Vec::new(); image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(w, h, image::Rgba([224, 162, 27, 255]))).write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png).unwrap(); b };
+        let ico = to_ico(&png(512, 512)).unwrap();
+        assert!(is_ico(&ico)); assert_eq!(u16::from_le_bytes([ico[4], ico[5]]), 5, "five sizes");
+        let back = image::load_from_memory(&ico).unwrap().to_rgba8(); assert_eq!(back.dimensions(), (256, 256)); assert_eq!(back.get_pixel(128, 128).0, [224, 162, 27, 255]);
+        let wide = image::load_from_memory(&to_ico(&png(400, 200)).unwrap()).unwrap().to_rgba8(); assert_eq!(wide.get_pixel(128, 4).0[3], 0, "never stretched: the space above is clear");
+        assert_eq!(to_ico(&ico).unwrap(), ico, "a Windows icon is used as it is");
+        assert!(to_ico(b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_none() && to_ico(b"<html>").is_none() && to_ico(&[]).is_none());
+        assert!(to_ico(&png(5000, 10)).is_none(), "a picture made to use up memory is refused");
+    }
+    /// 1.6.0: an app moved to a new address in the Engine Room opens there from the Start menu too.
+    #[test] fn an_installed_app_follows_its_address() {
+        let rec = |o: &str| Installed { name: "A".into(), open: o.into(), mirror: String::new(), desktop: true, installed: 1 };
+        let mut s = State::default(); s.installed.insert("aaa".into(), rec("https://old.example")); s.installed.insert("bbb".into(), rec("https://b.example"));
+        let c = from_database(&serde_json::json!({ "apps": [{ "id": "aaa", "name": "A", "open_url": "https://new.example" }] })).unwrap();
+        assert!(follow_addresses(&mut s, &c)); assert_eq!(s.installed["aaa"].open, "https://new.example"); assert_eq!(s.installed["bbb"].open, "https://b.example");
+        assert!(s.installed["aaa"].desktop); assert!(!follow_addresses(&mut s, &c), "nothing to save the second time");
+    }
+    /// 1.6.0: two apps with one name each keep a shortcut of their own.
+    #[test] fn same_name_never_shares_a_shortcut() {
+        let mut s = State::default(); s.installed.insert("quiz".into(), Installed { name: "Quiz".into(), open: "https://q.example".into(), mirror: String::new(), desktop: false, installed: 1 });
+        assert_eq!(own_name(&s, "quiz-2", "quiz"), "quiz (quiz-2)"); assert_eq!(own_name(&s, "quiz", "Quiz"), "Quiz"); assert_eq!(own_name(&s, "notes", "Notes"), "Notes");
+    }
     #[test] fn built_in_catalog_parses() { let c: Catalog = serde_json::from_str(BUILT_IN).unwrap(); assert!(c.apps.len() >= 2); assert!(c.apps.iter().all(|a| a.open.starts_with("https://"))); }
 }
