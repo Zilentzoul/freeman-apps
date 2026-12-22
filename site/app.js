@@ -80,7 +80,7 @@
   });
 
   // ── The list ──
-  let apps = [], reading = 0;
+  let apps = [], reading = 0, fresh = false;
   const known = (list) => (Array.isArray(list) ? list : []).map((a) => ({ ...a, open: safeUrl(a?.open_url), icon: safeUrl(a?.icon_url) })).filter((a) => a.open && a.name && /^[a-z0-9][a-z0-9-]*$/.test(a.id || ''));
   const stars = (n) => { const w = el('span', { class: 'stars', 'aria-hidden': 'true' }); w.append(el('span', { class: 'on', text: '★'.repeat(Math.round(n)) }), '★'.repeat(5 - Math.round(n))); return w; };
   const score = (a) => el('span', { class: 'score' }, ...(Number(a.stars_n) ? [stars(a.stars_avg), ` ${a.stars_avg} from ${a.stars_n} rating${Number(a.stars_n) === 1 ? '' : 's'}`] : ['No ratings yet']));
@@ -100,15 +100,15 @@
       el('p', { class: 'facts' }, a.version ? el('span', { text: `Version ${a.version}` }) : null, score(a)),
       el('div', { class: 'acts' }, openBtn(a), addBtn(a), el('a', { class: 'btn ghost more', href: `#/app/${a.id}`, 'aria-label': `Details and reviews of ${a.name}`, text: 'Details and reviews' })))));
   }
-  function note(text) { $('#note').textContent = text; $('#note').classList.toggle('hide', !text); $('#again').classList.toggle('hide', !text); }
+  function note(text, again = true) { $('#note').textContent = text; $('#note').classList.toggle('hide', !text); $('#again').classList.toggle('hide', !text || !again); }
   async function load() {
     const mine = ++reading;
     try {
       const d = await call('lx_catalog'); if (mine !== reading) return;
       if (!Array.isArray(d?.apps)) throw new Error('');
-      apps = known(d.apps); store.set('lx-list', d.apps); note('');
+      apps = known(d.apps); fresh = true; store.set('lx-list', d.apps); note('');
     } catch {
-      if (mine !== reading) return;
+      if (mine !== reading) return; fresh = false;
       if (!apps.length) apps = known(store.get('lx-list', []));
       note(apps.length ? 'There is no connection just now. This is the list from your last visit.' : 'The list could not be read. Check your connection and try again.');
       if (!apps.length) { $('#apps').replaceChildren(el('li', { class: 'empty', text: 'Nothing to show yet.' })); return; }
@@ -195,6 +195,8 @@
   let from = null, inside = false;
   function route() {
     const m = /^#\/app\/([a-z0-9-]+)(\/rate)?$/.exec(location.hash), a = m && apps.find((x) => x.id === m[1]);
+    if (fresh) note(m && !a ? 'That app is no longer offered. Here is what we have now.' : '', false);   // a printed code can outlive its app
+    if (location.hash === '#/qr' && !$('#qr').open) showCode(null);
     if (a) { from = a.id; showApp(a, !!m[2]); } else { shown++; if ($('#app').open) $('#app').close(); }
   }
   addEventListener('hashchange', () => { inside = true; for (const d of ['#steps', '#qr']) if ($(d).open) $(d).close(); route(); });
@@ -205,6 +207,7 @@
     else if (h.startsWith('#/app/')) history.replaceState(null, '', location.pathname);
     inside = false; if (from) $(`.app[data-id="${from}"] .more`)?.focus({ preventScroll: true });
   });
+  $('#qr').addEventListener('close', () => { if (location.hash !== '#/qr') return; if (inside) history.back(); else history.replaceState(null, '', location.pathname); inside = false; });
   for (const d of document.querySelectorAll('dialog')) {
     $('[data-close]', d).addEventListener('click', () => d.close());
     d.addEventListener('click', (e) => { if (e.target === d) d.close(); });   // a tap outside the sheet
@@ -213,7 +216,7 @@
   // ── The page itself, as an app ──
   let ask = null;
   if (!onPhone(device)) { $('#ownQr').classList.remove('hide'); $('#shareSelf').classList.add('hide'); drawCode($('#ownQr'), null); }
-  $('#ownQr').addEventListener('click', () => showCode(null)); $('#shareSelf').addEventListener('click', () => showCode(null));
+  for (const b of ['#ownQr', '#shareSelf']) $(b).addEventListener('click', () => { location.hash = '#/qr'; });
   $('#lede').textContent = `Open an app here, or add it to your ${THIS} so it has its own icon.`;
   $('#download').classList.toggle('hide', device !== 'windows');
   $('#ownText').textContent = device === 'windows' ? 'On Windows, LetxCode Apps installs each app with one button and keeps it up to date. For a phone, scan the code with its camera.' : `Keep this page on your ${THIS}: every app in one place, new ones included.${onPhone(device) ? '' : ' For a phone, scan the code with its camera.'}`;

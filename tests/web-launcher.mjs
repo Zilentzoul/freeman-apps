@@ -97,7 +97,7 @@ for (const [dev, want, not] of [['ios', /Safari.*Add to Home Screen/s, /Download
   await page.click('#moreReviews'); await page.waitForFunction(() => document.querySelectorAll('.review').length === 11); ok(!(await page.isVisible('#moreReviews')), 'older reviews come when asked, and the button goes when there are no more');
   db.slow = true; await page.evaluate(() => { location.hash = '#/app/sankofa-schools'; }); await page.waitForTimeout(100); await page.evaluate(() => { location.hash = '#/app/plain'; }); await page.waitForTimeout(1700);
   ok(await page.locator('.review').count() === 10 && /Plain app/.test(await page.textContent('#app h2')), 'a slow answer for one app is never shown under another');
-  await page.goto(BASE + '#/app/not-there'); await page.waitForTimeout(400); ok(!(await page.evaluate(() => document.querySelector('#app').open)), 'an app that is not on the list opens nothing'); await ctx.close();
+  await page.goto(BASE + '#/app/not-there'); await page.waitForTimeout(400); ok(!(await page.evaluate(() => document.querySelector('#app').open)) && /no longer offered/.test(await page.textContent('#note')) && !(await page.isVisible('#again')), 'a printed code for an app since removed says it is no longer offered'); await page.click(card('timemaster') + ' .more'); await page.waitForSelector('#app[open]'); ok(!/no longer/.test(await page.textContent('#note')), 'until something else is opened'); await ctx.close();
 }
 { // QR codes: from a computer to a phone, and from one phone to another
   const HOME = 'https://letxcode-apps.netlify.app/';
@@ -116,7 +116,8 @@ for (const [dev, want, not] of [['ios', /Safari.*Add to Home Screen/s, /Download
   await page.click('#qrCopy'); await page.waitForFunction(() => /Copied/.test(document.querySelector('#qrCopy').textContent)); ok(await page.evaluate(() => navigator.clipboard.readText()) === HOME + '#/app/sankofa-schools', 'and the link copied');
   await page.goBack(); await page.waitForTimeout(300); ok(!(await page.$('dialog[open]')), 'Back closes the code with its app'); ok(!errs.length, 'no errors', errs.join(' | ')); await ctx.close();
   const p = await open('android'); ok(!(await p.page.isVisible('#ownQr')), 'a phone is not told to scan itself');
-  await p.page.click('#shareSelf'); await p.page.waitForSelector('#qr[open] .qr svg'); ok(await readQr(br, await p.page.locator('#qr .qr').screenshot()) === HOME, 'but can show a code for someone beside you'); await p.ctx.close();
+  await p.page.click('#shareSelf'); await p.page.waitForSelector('#qr[open] .qr svg'); ok(await readQr(br, await p.page.locator('#qr .qr').screenshot()) === HOME, 'but can show a code for someone beside you'); await p.page.goBack(); await p.page.waitForTimeout(250); ok(p.page.url().startsWith(BASE) && !(await p.page.$('dialog[open]')), 'and Back closes it, without leaving the page');
+  await p.page.click('#shareSelf'); await p.page.waitForSelector('#qr[open]'); await p.page.click('#qr [data-close]'); await p.page.waitForTimeout(250); ok(!/#/.test(p.page.url()), 'as does the cross'); await p.ctx.close();
 }
 { // installable, offline, and never in the Engine Room's way
   const { ctx, page, db } = await open('android');
