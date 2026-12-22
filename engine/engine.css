@@ -19,8 +19,8 @@ svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
 .brand{display:flex;align-items:center;gap:10px;min-width:0}
 .brand img{border-radius:6px}
-.word{font:700 14px/1 J,sans-serif;letter-spacing:.14em}
-.sub{font:600 10.5px/1 var(--mono);letter-spacing:.14em;color:var(--gold);padding-left:10px;border-left:1px solid var(--line-2)}
+.word{font:700 15px/1 J,sans-serif;letter-spacing:.01em}
+.sub{font:600 13.5px/1 J,sans-serif;color:var(--gold);padding-left:10px;border-left:1px solid var(--line-2)}
 .who{color:var(--ink-3);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:28vw}
 
 .shell{display:flex;min-height:calc(100vh - 52px)}
@@ -51,10 +51,62 @@ main{flex:1;min-width:0;padding:22px clamp(14px,3vw,34px) 60px;outline:0}
 .icon-btn:disabled{opacity:.35;cursor:default}
 :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 
-/* sign in */
-.signin{max-width:380px;margin:8vh auto 0;padding:26px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
-.signin h1{font:600 24px/1.2 F,Georgia,serif;margin-bottom:6px}
-.signin p{color:var(--ink-2);font-size:13px;margin-bottom:16px}
+/* sign in: a full-screen gate. Wide screens: what is in the launcher now beside the form. Phones: the form first. */
+body.out .top{display:none}
+body.out .shell{min-height:100vh}
+body.out main{padding:0}
+.gate{display:flex;flex-direction:column;min-height:100vh}
+.side{padding:28px 20px 36px;border-top:1px solid var(--line);background:var(--panel)}
+.formside{display:flex;flex-direction:column;justify-content:center;padding:28px 20px 32px}
+.lockup{display:flex;align-items:center;gap:12px}
+.lockup img{border-radius:8px}
+.lockup b{display:block;font:700 15px/1.1 J,sans-serif;letter-spacing:.02em}
+.lockup span{display:block;color:var(--gold);font:600 13px/1.3 J,sans-serif}
+.side .lockup{display:none}
+.pitch{margin:0 0 24px}
+.pitch h2{font:500 26px/1.18 F,Georgia,serif;letter-spacing:-.01em;max-width:22ch}
+.pitch p{color:var(--ink-2);font-size:14.5px;line-height:1.6;margin-top:12px;max-width:52ch}
+.board h3{font:600 13px J,sans-serif;color:var(--ink-2);padding-bottom:10px;border-bottom:1px solid var(--line)}
+.live{list-style:none;margin:0;padding:0}
+.live li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.live .ico{width:38px;height:38px;border-radius:9px;font-size:17px}
+.live .nm b,.live .vr b{display:block;font-weight:600;font-size:14px}
+.live small{display:block;color:var(--ink-3);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live .vr{text-align:right;font-variant-numeric:tabular-nums}
+.live-note{color:var(--ink-3);font-size:12.5px;margin-top:10px}
+.signin{width:100%;max-width:400px;margin:0 auto}
+.formside .lockup{margin:0 auto 34px;width:100%;max-width:400px}
+.signin h1{font:600 28px/1.15 F,Georgia,serif;letter-spacing:-.01em}
+.signin .lede{color:var(--ink-2);font-size:14px;margin:8px 0 26px}
+.signin label.f{margin:0 0 6px}
+.signin label.f>span,.signin .pw>label{display:block;font-weight:600;font-size:13px;margin-bottom:6px}
+.signin #email{margin-bottom:16px}
+.signin input{min-height:46px;font-size:15px;padding:10px 13px}
+.signin input:focus{border-color:var(--gold);outline:0;box-shadow:0 0 0 3px rgba(224,162,27,.18)}
+.pwbox{position:relative}
+.pwbox input{padding-right:70px}
+.reveal{position:absolute;right:5px;top:50%;transform:translateY(-50%);min-height:36px;min-width:56px;padding:0 10px;border:0;border-radius:5px;background:none;color:var(--ink-2);font:600 13px J,sans-serif;cursor:pointer}
+.reveal:hover{color:var(--ink);background:rgba(255,255,255,.05)}
+.caps{display:block;color:var(--warn);font-size:12.5px;margin-top:6px}
+.btn.block{width:100%;min-height:46px;margin-top:22px;font-size:14.5px}
+.signin .err{min-height:1.5em}
+.signin .fine{color:var(--ink-3);font-size:12.5px;line-height:1.55;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+@media (min-width:1000px){
+  .gate{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(440px,1fr);flex-direction:row}
+  .side{order:-1;display:flex;flex-direction:column;gap:clamp(28px,6vh,72px);padding:clamp(32px,5vh,56px) clamp(36px,5vw,88px);border-top:0;border-right:1px solid var(--line)}
+  .side .lockup{display:flex}
+  .formside .lockup{display:none}
+  .pitch{margin:auto 0 0}
+  .pitch h2{font-size:clamp(32px,2.6vw,46px)}
+  .pitch p{font-size:16px}
+  .board{margin-bottom:auto;max-width:680px}
+  .formside{padding:48px clamp(36px,5vw,80px)}
+}
+@media (min-width:1600px){.gate{grid-template-columns:minmax(0,1fr) minmax(520px,1fr)}.board,.pitch p{max-width:760px}}
+@media (min-width:1700px){.signin,.formside .lockup{max-width:440px}}
+/* big screens: the apps sit two (then three) to a row instead of one long column */
+@media (min-width:1400px){.apps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:2200px){.apps{grid-template-columns:repeat(3,minmax(0,1fr))}}
 
 /* forms */
 label.f{display:block;margin:0 0 14px}
@@ -92,11 +144,11 @@ input::placeholder,textarea::placeholder{color:var(--ink-3)}
 .app::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--c,var(--line-2))}
 .app.off{opacity:.72}
 .ico{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;background:var(--c,#333);color:#fff;font:700 20px F,serif;overflow:hidden}
-.ico img{width:44px;height:44px;object-fit:cover}
+.ico img{width:100%;height:100%;object-fit:cover}
 .app .body{min-width:0}
 .app h3{font:700 16px/1.25 J,sans-serif;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .app .line{color:var(--ink-2);font-size:13px;margin-top:2px;overflow-wrap:anywhere}
-.chip{font:700 10.5px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:4px 7px;border-radius:4px;background:#232832;color:var(--ink-2)}
+.chip{font:600 12px/1 J,sans-serif;padding:4px 8px;border-radius:4px;background:#232832;color:var(--ink-2)}
 .chip.on{background:rgba(74,222,128,.12);color:var(--ok)}
 .chip.off{background:rgba(240,113,103,.12);color:var(--red)}
 .facts{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:8px;font-size:12.5px;color:var(--ink-2)}
