@@ -24,5 +24,5 @@ writeFileSync(new URL('_headers', out), `/*
   X-Robots-Tag: noindex, nofollow
   Cache-Control: no-cache
 `);
-writeFileSync(new URL('robots.txt', out), 'User-agent: *\nDisallow: /engine/\n');
+writeFileSync(new URL('robots.txt', out), 'User-agent: *\nAllow: /\n');
 console.log('dist/ built');

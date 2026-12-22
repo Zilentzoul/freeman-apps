@@ -86,12 +86,22 @@
   }
 
   // ── Sign-in and the idle sign-out ────────────────────────────────────────────────────────────────
+  // The time of the owner's last tap or key is kept in this browser too, so closing the page does not reset the
+  // 30 minutes: opening it again after longer away asks to sign in.
+  const LAST = 'lx-engine-last';
+  const stored = () => { try { return Number(localStorage.getItem(LAST)) || 0; } catch { return 0; } };
   let session = null, lastUse = Date.now(), view = 'apps';
+  function touch() {
+    lastUse = Date.now();
+    try { if (lastUse - stored() > 15000) localStorage.setItem(LAST, String(lastUse)); } catch { /* private mode: this page only */ }
+  }
   async function signOut(msg) {
+    const d = $('#confirm'); if (d.open) d.close();
     try { await sb.auth.signOut({ scope: 'local' }); } catch { /* signed out anyway */ }
+    try { localStorage.removeItem(LAST); } catch { /* fine */ }
     session = null; showSignIn(msg);
   }
-  ['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => { lastUse = Date.now(); }, { passive: true }));
+  ['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => { if (session) touch(); }, { passive: true }));
   setInterval(() => { if (session && Date.now() - lastUse > IDLE_MIN * 60000) signOut(`Signed out after ${IDLE_MIN} minutes away.`); }, 30000);
 
   function showSignIn(msg = '') {
@@ -126,15 +136,17 @@
   function enter() {
     $('#nav').classList.remove('hide'); $('#signout').classList.remove('hide');
     $('#who').textContent = session?.user?.email || '';
-    lastUse = Date.now(); go(view);
+    try { localStorage.setItem(LAST, String(Date.now())); } catch { /* fine */ }
+    lastUse = Date.now(); go(view === 'edit' ? 'apps' : view);
   }
   $('#signout').addEventListener('click', () => signOut('You are signed out.'));
   $('#nav').addEventListener('click', (e) => { const b = e.target.closest('button[data-view]'); if (b) go(b.dataset.view); });
 
   function go(v, arg) {
-    view = v === 'edit' ? 'apps' : v;
+    view = v;
+    const here = v === 'edit' ? 'apps' : v;
     for (const b of document.querySelectorAll('#nav button')) {
-      if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+      if (b.dataset.view === here) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     }
     ({ apps: showApps, edit: showEdit, reviews: showReviews, system: showSystem, activity: showActivity })[v](arg);
     main.focus({ preventScroll: true }); scrollTo(0, 0);
@@ -203,7 +215,7 @@
           : el('button', { class: 'btn sm', type: 'button', text: `Show ${name}`, onclick: () => show(a) }),
         el('button', { class: 'btn sm danger', type: 'button', text: `Remove ${name}`, onclick: () => removeApp(a) }),
       );
-    } else acts.append(el('button', { class: 'btn sm', type: 'button', text: `Bring ${name} back`, onclick: () => show(a) }));
+    } else acts.append(el('button', { class: 'btn sm', type: 'button', text: `Bring ${name} back`, onclick: () => bringBack(a) }));
 
     return el('li', { class: 'app' + (a.listed && !a.removed_at ? '' : ' off'), style: { '--c': a.colour || '#3b4fd8' } },
       iconOf(a),
@@ -217,7 +229,7 @@
       try {
         await rpc('lx_check_now', { p_app: a.id });
         toast(`Asked ${a.name} for its version. The answer shows within a minute.`);
-        setTimeout(() => { if (view === 'apps') showApps(); }, 65000);
+        setTimeout(() => { if (session && view === 'apps') showApps(); }, 65000);
       } catch (e) { toast(plain(e), true); }
     });
   }
@@ -235,6 +247,12 @@
   }
   async function show(a) {
     try { await rpc('lx_set_listed', { p_app: a.id, p_listed: true }); toast(`${a.name} is shown in the launcher.`); showApps(); } catch (e) { toast(plain(e), true); }
+  }
+  async function bringBack(a) {
+    const ok = await confirmBox({ title: `Bring ${a.name} back?`, yes: `Bring ${a.name} back`,
+      text: `${a.name} goes back on LetxCode Apps, and every launcher offers it again the next time it opens.`,
+      more: 'Its ratings and checks are as they were.' });
+    if (ok) await show(a);
   }
   async function removeApp(a) {
     const ok = await confirmBox({ title: `Remove ${a.name}?`, yes: `Remove ${a.name}`, danger: true,
@@ -346,7 +364,7 @@
         icon_url: f.icon_url.value.trim(), version_source: f.version_source.value,
         version_url: f.version_source.value === 'file' ? f.version_url.value.trim() : '', github_repo: f.version_source.value === 'github' ? f.github_repo.value.trim() : '',
       };
-      if (!editing) p.listed = f.listed.checked;
+      if (!editing) { p.listed = f.listed.checked; p.mode = 'add'; }
       if (!p.name) { saveErr.textContent = 'Give the app a name.'; f.name.focus(); return; }
       if (!editing && !/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(p.id)) { saveErr.textContent = 'The link name uses small letters, numbers and dashes (3 to 40), like newapp.'; f.id.focus(); return; }
       if (!/^https:\/\//.test(p.open_url)) { saveErr.textContent = 'The app\u2019s address must start with https://.'; f.open_url.focus(); return; }
@@ -481,6 +499,8 @@
     const { data } = await sb.auth.getSession();
     session = data.session;
     if (!session) return showSignIn();
+    const last = stored();
+    if (!last || Date.now() - last > IDLE_MIN * 60000) return signOut(`Signed out after ${IDLE_MIN} minutes away.`);
     try { if (await rpc('lx_is_owner')) return enter(); } catch { /* fall through */ }
     await signOut('Sign in to continue.');
   })();

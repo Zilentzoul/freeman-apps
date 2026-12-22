@@ -63,6 +63,7 @@ async function wire(page, db, { owner = true } = {}) {
       case 'lx_admin_apps': return json(200, db.apps.slice().sort((a, b) => a.position - b.position));
       case 'lx_save_app': {
         const p = body.p; let a = db.apps.find((x) => x.id === p.id);
+        if (a && p.mode === 'add') return json(400, { code: 'P0001', message: `TAKEN: The link name "${p.id}" is taken. Choose another.` });
         if (!a) { a = { ...p, position: 100, checks: [], stars_n: 0, pending: 0, removed_at: null }; db.apps.push(a); } else Object.assign(a, p);
         return json(200, a);
       }
@@ -211,6 +212,62 @@ console.log('Engine Room');
   await page.waitForSelector('form.signin');
   ok(/Sign in again/.test(await page.textContent('form.signin .err')), 'an ended sign-in shows the sign-in with "Sign in again", not a raw error');
   await ctx.close();
+}
+{ // review findings: an add never overwrites; Bring back asks first; Check now's refresh leaves the edit form alone
+  const { ctx, page, db } = await open();
+  await page.clock.install();
+  await page.reload();
+  await signIn(page);
+  await page.waitForSelector('.apps .app');
+  // another tab added "newapp" since this list was loaded
+  db.apps.push({ id: 'newapp', name: 'Theirs', tagline: '', colour: '#123456', icon_url: null, open_url: 'https://theirs.example.org', listed: true, removed_at: null, position: 30, version_source: 'none', checks: [], stars_n: 0, pending: 0 });
+  await page.click('text=Add an app');
+  await page.fill('.lookup input', 'https://newapp.example.org');
+  await page.click('text=Look it up');
+  await page.waitForSelector('.found');
+  await page.click('form button[type=submit]');
+  await page.waitForFunction(() => /is taken/.test(document.querySelector('main').textContent) || document.querySelector('.apps .app'));
+  ok(db.apps.find((a) => a.id === 'newapp').name === 'Theirs' && /is taken/.test(await page.textContent('main')), 'adding an app whose link name was taken since the list loaded is refused, and the other app is untouched');
+  if (await page.isVisible('text=Back to the apps')) await page.click('text=Back to the apps');
+  await page.waitForSelector('.apps .app');
+
+  await page.click('text=Check now');
+  await page.click('button[aria-label="Edit TimeMaster"]');
+  await page.fill('form input[maxlength="40"]', 'TimeMaster Pro');
+  await page.clock.runFor(70000);
+  ok(await page.isVisible('form input[maxlength="40"]') && await page.inputValue('form input[maxlength="40"]') === 'TimeMaster Pro', 'the list refreshing after Check now does not wipe an app being edited');
+  if (await page.isVisible('text=Back to the apps')) await page.click('text=Back to the apps');
+  await page.waitForSelector('.apps .app');
+
+  await page.click('text=Remove VoxPulse');
+  await page.click('#cfYes');
+  await page.waitForSelector('text=Bring VoxPulse back');
+  await page.click('text=Bring VoxPulse back');
+  await page.waitForTimeout(300);
+  ok(await page.evaluate(() => document.querySelector('#confirm').open) && /VoxPulse/.test(await page.textContent('#confirm')), 'Bring back asks first, naming the app');
+  if (await page.evaluate(() => document.querySelector('#confirm').open)) await page.click('#cfNo');
+  await page.waitForTimeout(300);
+  ok(!db.calls.some((c) => c.startsWith('lx_set_listed:{"p_app":"voxpulse","p_listed":true')), 'and Cancel brings nothing back');
+
+  // 30 minutes away with a confirmation open: signed out, and the confirmation is gone
+  await page.waitForSelector('text=Hide TimeMaster');
+  await page.click('text=Hide TimeMaster');
+  await page.clock.runFor(31 * 60000);
+  await page.waitForSelector('form.signin');
+  ok(!(await page.evaluate(() => document.querySelector('#confirm').open)), 'signing out closes any open confirmation');
+
+  // away for 31 minutes with the page closed: opening it again asks to sign in
+  await signIn(page);
+  await page.waitForSelector('.apps .app');
+  await page.evaluate(() => localStorage.setItem('lx-engine-last', String(Date.now() - 31 * 60000)));
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('form.signin') || document.querySelector('.apps .app'));
+  ok(!!(await page.$('form.signin')) && /30 minutes away/.test(await page.textContent('form.signin .err')), 'reopening the Engine Room after 30 minutes away asks to sign in again');
+  await ctx.close();
+}
+{
+  const robots = await readFile(join(DIST, 'robots.txt'), 'utf8');
+  ok(!/engine/.test(robots), 'robots.txt does not point at the Engine Room (its pages say noindex themselves)');
 }
 for (const w of [320, 390, 768, 1280]) { // every width: nothing past the edge, nothing too small to tap
   const { ctx, page } = await open(w);

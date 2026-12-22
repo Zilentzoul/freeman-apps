@@ -145,6 +145,7 @@ select t_ok((select count(*) from lx_activity where action = 'save_app' and app_
 select t_ok((select colour from lx_apps where id = 'newapp') = '#0f766e', 'colours are kept in small letters');
 select t_as('authenticated', null, 'felix@example.com');
 select t_ok((lx_save_app('{"id":"newapp","name":"NewApp 2","open_url":"https://newapp.example.org"}')->>'listed')::boolean, 'saving again updates it, and leaves whether it is shown alone');
+select t_err($$select lx_save_app('{"mode":"add","id":"newapp","name":"Someone else","open_url":"https://other.example.org"}')$$, 'TAKEN', 'adding an app whose link name is taken is refused, never an overwrite');
 select lx_order_apps(array['newapp','voxpulse','timemaster']);
 select t_ok((select string_agg(a->>'id', ',') from jsonb_array_elements(lx_catalog()->'apps') a) = 'newapp,voxpulse,timemaster', 'the order set in the Engine Room is the catalog''s order');
 select lx_set_listed('newapp', false);
@@ -245,6 +246,13 @@ select t_ok(jsonb_array_length(lx_activity_list(0)) between 1 and 30 and (lx_act
 select t_ok((lx_activity_list(0)->0->>'at')::timestamptz >= (lx_activity_list(0)->-1->>'at')::timestamptz, 'newest first');
 select t_ok(lx_activity_list(1000) = '[]'::jsonb, 'a page past the end is empty');
 select t_ok((lx_system()->>'version') = lx_version() and (lx_system()->>'tables')::int = 9 and (lx_system()->>'tables_without_rls')::int = 0 and (lx_system()->>'api_grants')::int = 0, 'the System check counts 9 tables, none without row security, no rights for the public');
+reset role;
+grant select on lx_versions to anon;
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok((lx_system()->>'api_grants')::int >= 1, 'a right given to the public on any LetxCode table shows in the System check');
+reset role;
+revoke select on lx_versions from anon;
+select t_as('authenticated', null, 'felix@example.com');
 select t_ok(lx_system()->'jobs' = '[]'::jsonb and (lx_system()->>'checks_set_up')::boolean = false, 'here, with no schedules, it says version checks are not set up');
 select t_ok(lx_system() ? 'last_check_at' and lx_system() ? 'last_ok_at' and (lx_system()->>'owners')::int = 2, 'it gives the last check, the last good check and the number of owners');
 reset role;

@@ -327,6 +327,10 @@ begin
     raise exception 'BAD_INPUT: Give the GitHub project as owner/name.';
   end if;
 
+  -- 1.0.2: an add never overwrites (the Engine Room's list can be out of date, e.g. after a change in another tab).
+  if p->>'mode' = 'add' and exists (select 1 from lx_apps where id = v_id) then
+    raise exception 'TAKEN: The link name "%" is taken. Choose another.', v_id;
+  end if;
   insert into lx_apps as a (id, name, tagline, description, category, colour, icon_url, open_url, mirror_url,
                             version_source, version_url, github_repo, listed, position)
   values (v_id, v_name, lx_clean(p->>'tagline', 90), lx_clean(p->>'description', 600), v_cat, v_col,
@@ -610,8 +614,9 @@ begin
     'tables', (select count(*) from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and relname like 'lx\_%'),
     'tables_without_rls', (select count(*) from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'
                             and relname like 'lx\_%' and not relrowsecurity),
-    'api_grants', (select count(*) from information_schema.role_table_grants where table_schema = 'public'
-                    and table_name like 'lx\_%' and grantee in ('anon', 'authenticated')),
+    'api_grants', (select count(*) from pg_class c cross join (values ('anon'), ('authenticated')) g(r)
+                    where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname like 'lx\_%'
+                      and has_table_privilege(g.r, c.oid, 'SELECT,INSERT,UPDATE,DELETE')),
     'jobs', v_jobs,
     'checks_set_up', to_regprocedure('public.lx_check_one(text)') is not null
                      and exists (select 1 from jsonb_array_elements(v_jobs) j where j->>'name' = 'lx-check' and (j->>'active')::boolean),
