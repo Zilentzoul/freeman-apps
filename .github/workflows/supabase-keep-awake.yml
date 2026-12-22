@@ -1,0 +1,38 @@
+# Keeps LetxCode's free Supabase project from being paused (part 1 of the Engine Room).
+#
+# Supabase pauses a free project after about a week with little activity, and the database's own schedules inside it
+# (the hourly version checks) do not count. This touches it from outside every other day by reading the app list.
+# Launchers do the same each time they open, so either is enough on its own.
+#
+# The key below is the publishable (public) key: the same key every launcher carries, and all it can do is read the
+# list and send ratings. Never put the secret key in this file.
+#
+# If a run fails, GitHub emails the repository owner. Run it by hand: Actions > Keep Supabase awake > Run workflow.
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: '41 4 */2 * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  touch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Read the LetxCode app list
+        env:
+          SB_URL: https://vzxizzehiqqtnurjqzoj.supabase.co
+          SB_KEY: sb_publishable_SCdMt23EPCTyw6e_gjQIVQ_VWuiPhIP
+        run: |
+          for i in 1 2 3 4 5; do
+            code=$(curl -sS -o reply.json -w '%{http_code}' --max-time 60 -X POST "$SB_URL/rest/v1/rpc/lx_catalog" \
+              -H "apikey: $SB_KEY" -H 'Content-Type: application/json' -d '{}' || echo 000)
+            echo "Try $i: HTTP $code, $(head -c 120 reply.json 2>/dev/null)"
+            if [ "$code" = 200 ]; then exit 0; fi
+            sleep $((i * 60))
+          done
+          echo "::error::Supabase did not answer. If the project is paused, open supabase.com/dashboard and press Restore."
+          exit 1

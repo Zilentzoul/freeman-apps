@@ -16,7 +16,7 @@ alter default privileges in schema public revoke all on tables from anon, authen
 alter default privileges in schema public revoke all on sequences from anon, authenticated;
 alter default privileges in schema public revoke execute on functions from public, anon, authenticated;
 
-create or replace function public.lx_version() returns text language sql immutable as $$ select '1.0.0' $$;
+create or replace function public.lx_version() returns text language sql immutable set search_path = public as $$ select '1.0.0' $$;
 
 -- ─────────────────────────── Helpers ───────────────────────────
 

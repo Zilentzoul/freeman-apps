@@ -1,0 +1,51 @@
+# A weekly, encrypted copy of the LetxCode database, kept as a workflow artifact for 90 days.
+#
+# This repository is public, so the copy is encrypted before it is stored: only someone with LX_BACKUP_KEY can open it.
+# It needs two repository secrets, which Felix sets in GitHub (Settings > Secrets and variables > Actions):
+#   LX_DB_URL      the database connection string (Supabase > Connect > Session pooler), with the database password
+#   LX_BACKUP_KEY  a long passphrase of his own; keep it in a password manager, as without it the copy cannot be opened
+# Until both are set the run says so and does nothing.
+#
+# To restore: download the artifact, then
+#   gpg --batch --pinentry-mode loopback --passphrase "<LX_BACKUP_KEY>" -d letxcode-<date>.sql.gz.gpg | gunzip > letxcode.sql
+name: Weekly database copy
+
+on:
+  schedule:
+    - cron: '29 2 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Make the encrypted copy
+        env:
+          LX_DB_URL: ${{ secrets.LX_DB_URL }}
+          LX_BACKUP_KEY: ${{ secrets.LX_BACKUP_KEY }}
+        run: |
+          if [ -z "$LX_DB_URL" ] || [ -z "$LX_BACKUP_KEY" ]; then
+            echo "::notice::The secrets LX_DB_URL and LX_BACKUP_KEY are not set yet, so no copy was made."
+            exit 0
+          fi
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17 >/dev/null
+          day=$(date -u +%F)
+          /usr/lib/postgresql/17/bin/pg_dump "$LX_DB_URL" --schema=public --no-owner --no-privileges \
+            | gzip -9 | gpg --batch --yes --pinentry-mode loopback --passphrase "$LX_BACKUP_KEY" --symmetric --cipher-algo AES256 \
+                -o "letxcode-$day.sql.gz.gpg"
+          size=$(stat -c %s "letxcode-$day.sql.gz.gpg")
+          echo "Encrypted copy: $size bytes"
+          [ "$size" -gt 200 ] || { echo "::error::The copy is empty. Check LX_DB_URL."; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('letxcode-*.sql.gz.gpg') != '' }}
+        with:
+          name: letxcode-database-copy
+          path: letxcode-*.sql.gz.gpg
+          retention-days: 90
