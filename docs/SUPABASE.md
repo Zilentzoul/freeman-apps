@@ -43,7 +43,7 @@ The app list, versions, ratings and reviews, and the Engine Room's owner actions
 
 ## Felix's steps
 
-Steps 1 to 3 were done on 22 December 2026: sign-ups are off, the owner is **ffgenschool@gmail.com**, and a live check showed that this sign-in is the owner while a token that only names the email is not.
+Steps 1 to 3 were done on 22 December 2026: sign-ups are off, the owner is on the list, and a live check showed that this sign-in is the owner while a token that only names the email is not.
 
 
 1. **Turn off sign-ups:** Supabase → LetxCode → Authentication → Sign In / Providers → turn off **Allow new users to sign up** → Save. Nobody can then make an account but you. A stranger's account could do nothing anyway, since only emails on the owners list are owners.
@@ -59,7 +59,7 @@ Steps 1 to 3 were done on 22 December 2026: sign-ups are off, the owner is **ffg
 
 ## Signing in (1.2.0)
 
-- **Username:** `lx_owners.username`, chosen on the Account page. `lx_sign_in_email(username, password)` is open to the public and gives the email back only when the password is right too; otherwise it always answers the same. 10 wrong tries in 15 minutes pause that connection and 50 pause that username (`lx_signin_tries`, fingerprints only, kept a day). The email still signs in.
+- **Username:** `lx_owners.username`, chosen on the Account page. `lx_sign_in_email(username, password)` is open to the public and gives the email back only when the password is right too; otherwise it always answers the same. 10 wrong tries in 15 minutes pause that connection, 50 pause that username and 300 pause them all (`lx_signin_tries`, fingerprints only, kept a day). The email still signs in.
 - **Forgotten password:** Supabase emails the link. Authentication, URL Configuration must have the Site URL `https://letxcode-apps.netlify.app/engine/` and the Redirect URLs `https://letxcode-apps.netlify.app/engine/**` and `https://letxcode-apps.pages.dev/engine/**` (set on 22 December 2026). Supabase's own email service sends only to members of the organisation, a few an hour: enough for the owner, who is one. An owner outside the organisation would need an email service set up there.
 - **Signed out means signed out:** `lx_is_owner()` also checks that the token's session still exists.
 

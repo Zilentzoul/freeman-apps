@@ -51,7 +51,7 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
         user: { id: '11111111-1111-4111-8111-111111111111', email: body.email, aud: 'authenticated', role: 'authenticated' } });
     }
     const user = { id: '11111111-1111-4111-8111-111111111111', email: db.owner, aud: 'authenticated', role: 'authenticated' };
-    if (u.pathname === '/auth/v1/user' && req.method() === 'GET') return db.linkDead ? json(403, { code: 403, error_code: 'session_not_found', msg: 'Session not found' }) : json(200, user);
+    if (u.pathname === '/auth/v1/user' && req.method() === 'GET') return db.linkDead || !/^Bearer (tok|link-tok)$/.test(req.headers().authorization || '') ? json(403, { code: 403, error_code: 'session_not_found', msg: 'Session not found' }) : json(200, user);
     if (u.pathname === '/auth/v1/user') {
       if (db.userDown) return route.abort();
       if (body.password === db.password) return json(422, { code: 422, error_code: 'same_password', msg: 'New password should be different from the old password.' });
@@ -835,7 +835,7 @@ for (const w of [320, 390, 768, 1024, 1440, 1920]) { // the sign-in at every wid
   ok(!db.calls.some((c) => /lx_(?!sign_in)/.test(c) && /a-new-password|right-password/.test(c)), 'no password is ever sent to the database\u2019s own functions');
   ok(await page.inputValue('#pwNew') === '' && await page.isVisible('#nav'), 'the boxes are emptied and you stay signed in'); await ctx.close();
 }
-const LINK = '#access_token=tok&expires_in=3600&refresh_token=r&token_type=bearer&type=recovery';
+const LINK = '#access_token=link-tok&expires_in=3600&refresh_token=r&token_type=bearer&type=recovery';
 { // a forgotten password: asking for the link
   const { ctx, page, db } = await open();
   await page.fill('#login', 'owner@example.com'); await page.click('button:has-text("Forgot your password?")'); await page.waitForSelector('#resetEmail');
@@ -859,6 +859,30 @@ const LINK = '#access_token=tok&expires_in=3600&refresh_token=r&token_type=beare
   await page.click('button:has-text("Save the new password")'); await page.waitForSelector('.apps .app');
   ok(db.password === 'brand-new-words' && db.calls.includes('logout:others'), 'the new password is saved, every other sign-in ends, and the Engine Room opens');
   await page.reload(); await page.waitForSelector('.apps .app'); ok(true, 'and it is an ordinary sign-in from then on'); ok(!errs.length, 'nothing in the console', errs.join(' | ')); await ctx.close();
+}
+{ // review: a made-up link must never open the new password form on a browser that is still signed in
+  for (const [age, what, fake] of [[31, 'after the 30 minutes', '#access_token=x&type=recovery'], [5, 'within them', '#access_token=x&type=recovery'], [31, 'with every part of a real one', '#access_token=x&expires_in=3600&refresh_token=x&token_type=bearer&type=recovery']]) {
+    const { ctx, page, db } = await open(); await signIn(page); await page.waitForSelector('.apps .app');
+    await page.evaluate((m) => localStorage.setItem('lx-engine-last', String(Date.now() - m * 60000)), age);
+    await page.goto('about:blank'); await page.goto(BASE + fake);
+    await page.waitForFunction(() => document.querySelector('#login, #rPass, .apps .app')); await page.waitForTimeout(200);
+    ok(!(await page.$('#rPass')) && (age > 30 ? await page.isVisible('#login') : true), `a made-up link ${what} opens no new password form`);
+    await page.reload(); await page.waitForFunction(() => document.querySelector('#login, #rPass, .apps .app')); ok(!(await page.$('#rPass')) && db.password === 'right-password', 'nor does reloading after it'); await ctx.close();
+  }
+  { const { ctx, page } = await open(); await page.goto('about:blank'); await page.goto(BASE + '#access_token=x&type=recovery'); await page.waitForSelector('#login'); ok(/expired or was already used/.test(await page.textContent('form.signin .err')), 'and says the link does not work, when nobody is signed in'); await ctx.close(); }
+}
+{ // review: the form belongs to the link: half an hour, both tabs, and gone once you are in
+  const { ctx, page, db } = await open(); await page.goto('about:blank'); await page.goto(BASE + LINK); await page.waitForSelector('#rPass'); await page.click('#rPass');
+  const two = await ctx.newPage(); await wire(two, db); await two.goto(BASE); await two.waitForFunction(() => document.querySelector('#login, #rPass, .apps .app'));
+  ok(!!(await two.$('#rPass')), 'a second tab shows the same form, not the Engine Room'); await two.close();
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k === 'lx-engine-newpass') localStorage.setItem(k, String(Date.now() - 31 * 60000)); }); await page.reload(); await page.waitForFunction(() => document.querySelector('#login, #rPass, .apps .app'));
+  ok(await page.isVisible('#login'), 'half an hour after the link, the form is gone and a sign-in is asked for');
+  await signIn(page); await page.waitForSelector('.apps .app'); await page.reload(); await page.waitForFunction(() => document.querySelector('#login, #rPass, .apps .app')); ok(!!(await page.$('.apps .app')), 'and an ordinary sign-in never brings the form back'); await ctx.close();
+}
+{ // review: password managers keep one entry, under the name you sign in with
+  const { ctx, page, db } = await open(); db.username = 'Felix'; await page.goto('about:blank'); await page.goto(BASE + LINK); await page.waitForSelector('#rPass'); const a = await page.inputValue('form.signin input[autocomplete=username]');
+  await page.fill('#rPass', 'brand-new-words'); await page.fill('#rAgain', 'brand-new-words'); await page.click('form.signin button[type=submit]'); await page.waitForSelector('.apps .app'); await page.click('#nav button[data-view=account]'); await page.waitForSelector('#passForm');
+  ok(a === 'Felix' && await page.inputValue('#passForm input[autocomplete=username]') === 'Felix', 'both password forms carry the username'); await ctx.close();
 }
 { // links that do not work, and leaving halfway
   let o = await open(); await o.page.goto('about:blank'); await o.page.goto(BASE + '#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired&sb='); await o.page.waitForSelector('form.signin');

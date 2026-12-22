@@ -6,7 +6,7 @@
   const APP_VERSION = '1.4.0';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   // Arriving from a password-reset email: read before the library takes the link's secret part out of the address.
-  const LINK = { on: /[#&]access_token=/.test(location.hash) && /[#&]type=recovery(&|$)/.test(location.hash), bad: /[#&]error(_code)?=/.test(location.hash) };
+  const LINK = { token: /[#&]type=recovery(&|$)/.test(location.hash) && /[#&]access_token=([^&]+)/.exec(location.hash)?.[1], bad: /[#&]error(_code)?=/.test(location.hash) };
   const MIN_PASS = 10;
   const sb = window.supabase.createClient(C.url, C.key, {
     auth: { persistSession: true, autoRefreshToken: true, storageKey: 'lx-engine-auth' },
@@ -97,16 +97,17 @@
   const LAST = 'lx-engine-last';
   const stored = () => { try { return Number(localStorage.getItem(LAST)) || 0; } catch { return 0; } };
   let session = null, me = { email: '', username: '' }, lastUse = Date.now(), view = 'apps';
+  let inside = false;  // the Engine Room is open, not the sign-in or the form a reset link opens
   let dirty = false;   // something typed in an app's form that is not saved
   function touch() {
     lastUse = Date.now();
-    try { if (lastUse - stored() > 15000) localStorage.setItem(LAST, String(lastUse)); } catch { /* private mode: this page only */ }
+    try { if (inside && lastUse - stored() > 15000) localStorage.setItem(LAST, String(lastUse)); } catch { /* private mode: this page only */ }
   }
   async function signOut(msg) {
     for (const d of [$('#confirm'), $('#qr')]) if (d.open) d.close();
     try { await sb.auth.signOut({ scope: 'local' }); } catch { /* signed out anyway */ }
     try { localStorage.removeItem(LAST); } catch { /* fine */ }
-    appQuery = ''; appFilter = 'all'; actQuery = ''; actKind = 'all'; actPage = 0; mem(tab, 'lx-engine-newpass', null); me = { email: '', username: '' }; clearReviews(); revTab = 'pending'; apps = []; view = 'apps'; dirty = false;
+    appQuery = ''; appFilter = 'all'; actQuery = ''; actKind = 'all'; actPage = 0; me = { email: '', username: '' }; clearReviews(); revTab = 'pending'; apps = []; view = 'apps'; dirty = false;
     session = null; showSignIn(msg);
   }
   ['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => { if (session) touch(); }, { passive: true }));
@@ -217,21 +218,24 @@
     toast(ended ? 'Your new password is saved. Every other device is signed out.' : 'Your new password is saved, but other devices could not be signed out. Change it once more to try again.', !ended);
     return '';
   }
-  function newPassForm(email) {
+  // When a reset link opened its form: kept in this browser, so a reload and a second tab show the same form, for as long
+  // as anyone may be away. Only a link Supabase accepted sets it, and signing in or out takes it away.
+  const NEWPASS = 'lx-engine-newpass';
+  function newPassForm(email, username) {
     const err = el('p', { class: 'err', role: 'alert' });
     const a = passField('rPass', 'New password', 'new-password', `At least ${MIN_PASS} characters. A short sentence is easy to remember and hard to guess.`), b = passField('rAgain', 'New password again', 'new-password');
     const go = el('button', { class: 'btn gold block', type: 'submit', text: 'Save the new password' });
     const form = el('form', { class: 'signin', novalidate: true, 'aria-labelledby': 'siTitle' },
       el('h1', { id: 'siTitle', text: 'Choose a new password' }),
       el('p', { class: 'lede', text: `For ${email}. The old password stops working as soon as you save, and every other device is signed out.` }),
-      el('input', { type: 'text', autocomplete: 'username', value: email, hidden: true }), a.box, b.box, go, err,
+      el('input', { type: 'text', autocomplete: 'username', value: username || email, hidden: true }), a.box, b.box, go, err,
       el('button', { class: 'btn ghost under', type: 'button', text: 'Cancel and sign out', onclick: () => signOut('Nothing was changed.') }));
     form.addEventListener('submit', async (e) => {
       e.preventDefault(); a.hide(); b.hide(); err.textContent = badPair(a.input.value, b.input.value);
       if (err.textContent) return;
       await busy(go, async () => {
         go.textContent = 'Saving…'; err.textContent = await savePassword(a.input.value);
-        if (!err.textContent && session) { mem(tab, 'lx-engine-newpass', null); enter(); }
+        if (!err.textContent && session) enter();
       });
     });
     return form;
@@ -239,8 +243,9 @@
 
   // The sign-in page: on a wide screen, what is in LetxCode Apps right now (the public catalog, read with the public key)
   // beside the form; on a phone, the form first and the list under it.
-  function showSignIn(msg = '') { showGate(signInForm(msg)); }
+  function showSignIn(msg = '') { mem(browser, NEWPASS, null); showGate(signInForm(msg)); }
   function showGate(form) {
+    inside = false;
     document.body.classList.add('out');
     $('#nav').classList.add('hide'); $('#signout').classList.add('hide'); $('#who').textContent = '';
 
@@ -271,6 +276,7 @@
   }
 
   function enter() {
+    inside = true; mem(browser, NEWPASS, null);
     document.body.classList.remove('out');
     $('#nav').classList.remove('hide'); $('#signout').classList.remove('hide');
     me = { email: session?.user?.email || '', username: '' }; $('#who').textContent = me.email;
@@ -945,7 +951,7 @@
     const now = passField('pwNow', 'Current password', 'current-password'), a = passField('pwNew', 'New password', 'new-password', `At least ${MIN_PASS} characters. A short sentence is easy to remember and hard to guess.`), b = passField('pwAgain', 'New password again', 'new-password');
     const pGo = el('button', { class: 'btn white', type: 'submit', text: 'Change the password' });
     const pass = el('form', { class: 'panel', id: 'passForm', novalidate: true }, el('h2', { text: 'Your password' }),
-      el('input', { type: 'text', autocomplete: 'username', value: me.email, hidden: true }), now.box, a.box, b.box,
+      el('input', { type: 'text', autocomplete: 'username', value: me.username || me.email, hidden: true }), now.box, a.box, b.box,
       el('p', { class: 'hint', text: 'Every other device is signed out when you change it. This one stays signed in.' }), pGo, pErr);
     pass.addEventListener('submit', async (e) => {
       e.preventDefault(); for (const f of [now, a, b]) f.hide();
@@ -1037,15 +1043,19 @@
     view = ['reviews', 'system', 'activity', 'account'].find((v) => v === mem(tab, 'lx-engine-back')) || 'apps'; mem(tab, 'lx-engine-back', null);
     const { data } = await sb.auth.getSession();
     session = data.session;
-    if (LINK.on || LINK.bad) history.replaceState(null, '', location.pathname);
-    if (LINK.on && session) mem(tab, 'lx-engine-newpass', '1');   // so reloading the page keeps the form
-    if (session && mem(tab, 'lx-engine-newpass')) {
-      let owner = false;
-      try { owner = await rpc('lx_is_owner'); } catch (e) { return signOut(plain(e)); }
-      return owner ? showGate(newPassForm(session.user.email)) : signOut(NOT_OWNER);
+    if (LINK.token || LINK.bad) history.replaceState(null, '', location.pathname);
+    // The form for a new password opens only when Supabase accepted this very link: then the sign-in it made carries the
+    // link's own token. With a made-up link the library keeps the sign-in from before, which must not open the form.
+    const accepted = !!LINK.token && session?.access_token === LINK.token;
+    if (accepted) mem(browser, NEWPASS, String(Date.now()));
+    if (session && (accepted || (!LINK.token && !LINK.bad && Date.now() - Number(mem(browser, NEWPASS) || 0) < IDLE_MIN * 60000))) {
+      let owner = false, name = '';
+      try { owner = await rpc('lx_is_owner'); if (owner) name = (await rpc('lx_me')).username; } catch (e) { return signOut(plain(e)); }
+      return owner ? showGate(newPassForm(session.user.email, name)) : signOut(NOT_OWNER);
     }
-    if (LINK.on) return showSignIn('The link could not be checked. Press Forgot your password? for a new one.');
-    if (LINK.bad && !(session && stored() && Date.now() - stored() < IDLE_MIN * 60000)) { session = null; return showSignIn('That link has expired or was already used. Press Forgot your password? for a new one.'); }
+    mem(browser, NEWPASS, null);
+    const fresh = session && stored() && Date.now() - stored() < IDLE_MIN * 60000;
+    if ((LINK.token || LINK.bad) && !fresh) return signOut('That link has expired or was already used. Press Forgot your password? for a new one.');
     if (!session) return showSignIn();
     const last = stored();
     if (!last || Date.now() - last > IDLE_MIN * 60000) return signOut(`Signed out after ${IDLE_MIN} minutes away.`);

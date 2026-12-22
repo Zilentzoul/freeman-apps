@@ -817,7 +817,8 @@ grant execute on function public.lx_visit() to anon, authenticated;
 -- The owner may choose a username. Supabase signs in with an email, so the sign-in page first asks the database which
 -- email belongs to a username, and is told only when the password is right as well: a wrong password and a username that
 -- does not exist get the same answer, after the same work. 10 wrong tries in 15 minutes pause that connection, and 50
--- from everywhere pause that username; the email still signs in. Tries are kept for a day, as fingerprints only.
+-- from everywhere pause that username. 300 altogether pause every username, so checking passwords never keeps the
+-- database busy. The email still signs in. Tries are kept for a day, as fingerprints only.
 alter table public.lx_owners add column if not exists username text;
 create unique index if not exists lx_owners_username on public.lx_owners (lower(username)) where username is not null;
 create table if not exists public.lx_signin_tries (
@@ -840,10 +841,12 @@ declare
   v_nh text; v_ih text; v_try bigint; v_email text; v_hash text; v_right boolean;
 begin
   v_nh := lx_hash('signin:' || left(v_name, 200)); v_ih := lx_hash('signin:' || lx_caller_ip());
-  perform pg_advisory_xact_lock(hashtextextended(v_ih, 0));   -- tries sent at once are counted one after the other
+  perform pg_advisory_xact_lock(hashtextextended(v_ih, 0));   -- tries sent at once are counted one after the other,
+  perform pg_advisory_xact_lock(hashtextextended(v_nh, 0));   -- by connection first and then by username, so two never wait for each other
   delete from lx_signin_tries where at < now() - interval '1 day';
   if (select count(*) from lx_signin_tries where ip_hash = v_ih and at > now() - interval '15 minutes') >= 10
-     or (select count(*) from lx_signin_tries where name_hash = v_nh and at > now() - interval '15 minutes') >= 50 then
+     or (select count(*) from lx_signin_tries where name_hash = v_nh and at > now() - interval '15 minutes') >= 50
+     or (select count(*) from lx_signin_tries where at > now() - interval '15 minutes') >= 300 then
     return jsonb_build_object('error', 'TOO_MANY');
   end if;
   insert into lx_signin_tries (name_hash, ip_hash) values (v_nh, v_ih) returning id into v_try;

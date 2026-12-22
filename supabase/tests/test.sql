@@ -472,3 +472,10 @@ select t_err($$select lx_admin_apps()$$, 'NOT_OWNER', 'and no owner''s action wo
 select set_config('request.jwt.claims', (current_setting('request.jwt.claims')::jsonb || '{"session_id":"44444444-4444-4444-8444-444444444444"}')::text, false) \g /dev/null
 select t_ok(not lx_is_owner(), 'nor does somebody else''s session');
 reset role;
+
+\echo '── review: trying from many places at once'
+delete from lx_signin_tries;
+insert into lx_signin_tries (name_hash, ip_hash) select 'n' || g, 'c' || g from generate_series(1, 300) g;
+select t_as('anon', '154.160.1.9'); select t_ok(lx_sign_in_email('somebody', 'x')->>'error' = 'TOO_MANY', 'three hundred wrong tries from everywhere pause username sign-ins, so the database is never kept busy'); reset role;
+delete from lx_signin_tries;
+select t_ok((select prosrc ~ 'advisory_xact_lock\(hashtextextended\(v_nh' from pg_proc where proname = 'lx_sign_in_email'), 'tries at one username are counted one after the other');
