@@ -166,7 +166,7 @@
       if (!apps.length) { liveNote.textContent = 'No apps are shown in the launcher yet.'; return; }
       liveNote.textContent = `${apps.length} app${apps.length === 1 ? '' : 's'} offered to everyone with the launcher.`;
       live.replaceChildren(...apps.slice(0, 8).map((a) => el('li', { style: { '--c': colourOf(a) } },
-        el('span', { class: 'mark', 'aria-hidden': 'true', text: String(a.name || '?').trim().charAt(0).toUpperCase() }),
+        iconOf(a),
         el('span', { class: 'nm' }, el('b', { text: a.name || a.id }), el('small', { text: a.tagline || '' })),
         el('span', { class: 'vr' }, el('b', { text: a.version ? `Version ${a.version}` : 'No version yet' }),
           el('small', { text: a.last_ok_at ? `Checked ${ago(a.last_ok_at)}` : 'Not checked yet' })))));

@@ -28,8 +28,8 @@ function fakeDb() {
   const db = {
     owner: 'owner@example.com',
     apps: [
-      { id: 'timemaster', name: 'TimeMaster', tagline: 'School timetables', colour: '#3b4fd8', icon_url: null, open_url: 'https://fka-tmaster.netlify.app', listed: true, removed_at: null, position: 10, version_source: 'file', version_url: 'https://fka-tmaster.netlify.app/assets/version.json', version: '2.11.2', checks: [{ at: now, ok: true, message: 'Up to date at 2.11.2' }], stars_avg: 4.3, stars_n: 3, pending: 1 },
-      { id: 'voxpulse', name: 'VoxPulse', tagline: XSS, colour: '#0f766e', icon_url: null, open_url: 'https://fka-voxpulse.netlify.app', listed: true, removed_at: null, position: 20, version_source: 'file', version_url: 'https://fka-voxpulse.netlify.app/assets/version.json', version: '1.21.4', checks: [{ at: now, ok: false, message: 'Couldn\u2019t reach the version file (404)' }], stars_avg: null, stars_n: 0, pending: 0 },
+      { id: 'timemaster', name: 'TimeMaster', tagline: 'School timetables', colour: '#3b4fd8', icon_url: 'https://ffasante.netlify.app/assets/img/timemaster-icon.png', open_url: 'https://fka-tmaster.netlify.app', listed: true, removed_at: null, position: 10, version_source: 'file', version_url: 'https://fka-tmaster.netlify.app/assets/version.json', version: '2.11.2', checks: [{ at: now, ok: true, message: 'Up to date at 2.11.2' }], stars_avg: 4.3, stars_n: 3, pending: 1 },
+      { id: 'voxpulse', name: 'VoxPulse', tagline: XSS, colour: '#0f766e', icon_url: 'https://ffasante.netlify.app/assets/img/voxpulse-icon.png', open_url: 'https://fka-voxpulse.netlify.app', listed: true, removed_at: null, position: 20, version_source: 'file', version_url: 'https://fka-voxpulse.netlify.app/assets/version.json', version: '1.21.4', checks: [{ at: now, ok: false, message: 'Couldn\u2019t reach the version file (404)' }], stars_avg: null, stars_n: 0, pending: 0 },
     ],
     reviews: [{ id: 7, app_id: 'timemaster', app: 'TimeMaster', stars: 5, review: XSS + ' Great for our timetable every term', name: XSS, status: 'pending', at: now }],
     calls: [],
@@ -57,7 +57,7 @@ async function wire(page, db, { owner = true } = {}) {
     const m = /^\/rest\/v1\/rpc\/(\w+)$/.exec(u.pathname);
     if (!m) return json(404, {});
     const fn = m[1]; db.calls.push(fn + ':' + JSON.stringify(body)); const now = new Date().toISOString();
-    if (fn === 'lx_catalog') return json(200, { apps: db.apps.filter((a) => a.listed && !a.removed_at).map((a) => ({ id: a.id, name: a.name, tagline: a.tagline, colour: a.colour, version: a.version, last_ok_at: now })), removed: [], checked_at: now });
+    if (fn === 'lx_catalog') return json(200, { apps: db.apps.filter((a) => a.listed && !a.removed_at).map((a) => ({ id: a.id, name: a.name, tagline: a.tagline, colour: a.colour, icon_url: a.icon_url, version: a.version, last_ok_at: now })), removed: [], checked_at: now });
     if (fn === 'lx_is_owner') return json(200, owner);
     if (!owner) return json(400, { code: 'P0001', message: 'NOT_OWNER: Only LetxCode\u2019s owner can do that. Sign in again.' });
     switch (fn) {
@@ -80,6 +80,12 @@ async function wire(page, db, { owner = true } = {}) {
       case 'lx_activity_list': return json(200, [{ at: now, who: 'owner@example.com', action: 'save_app', app_id: 'newapp', detail: { name: XSS } }]);
     }
     return json(404, {});
+  });
+  // the apps' real icons (the same files the live catalog points at), served from this repo
+  await page.route('https://ffasante.netlify.app/assets/img/*', async (r) => {
+    const name = /(timemaster|voxpulse)-icon\.png$/.exec(r.request().url());
+    if (!name) return r.fulfill({ status: 404 });
+    r.fulfill({ status: 200, contentType: 'image/png', body: await readFile(new URL(`../ui/icons/${name[1]}.png`, import.meta.url)) });
   });
   await page.route('https://api.github.com/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ workflow_runs: [{ conclusion: 'success', updated_at: new Date().toISOString() }] }) }));
 }
@@ -119,6 +125,8 @@ console.log('Engine Room');
   await signIn(page);
   await page.waitForSelector('.apps .app');
   ok((await page.locator('.apps .app').count()) === 2, 'the apps are listed');
+  await page.waitForFunction(() => [...document.querySelectorAll('.apps .ico img')].every((i) => i.complete));
+  ok(await page.evaluate(() => { const i = [...document.querySelectorAll('.apps .ico img')]; return i.length === 2 && i.every((x) => x.naturalWidth > 0); }), 'each app card shows the app\u2019s own icon');
   const tm = await page.textContent('.apps .app:nth-child(1)');
   ok(/Version 2\.11\.2 · checked just now/.test(tm) && /4\.3 from 3 ratings/.test(tm) && /1 review waiting/.test(tm), 'each shows its version, last check, stars and waiting reviews', tm);
   const vp = await page.textContent('.apps .app:nth-child(2)');
@@ -290,6 +298,8 @@ for (const w of [320, 390, 768, 1024, 1440, 1920]) { // the sign-in at every wid
   ok(r.side && r.header === 'none', `${w}px sign-in: ${w >= 1000 ? 'the apps in the launcher fill the left of the screen, the form the right' : 'the form comes first, the apps below'}`, JSON.stringify(r));
   const txt = await page.textContent('main');
   ok(/Version 2\.11\.2/.test(txt) && txt.includes(XSS) && !(await page.evaluate(() => window.__pwned)), `${w}px sign-in: the launcher's apps are listed, as text`);
+  await page.waitForFunction(() => [...document.querySelectorAll('.live img')].every((i) => i.complete));
+  ok(await page.evaluate(() => { const i = [...document.querySelectorAll('.live img')]; return i.length === 2 && i.every((x) => x.naturalWidth > 0); }), `${w}px sign-in: each app shows its own icon`);
   await ctx.close();
 }
 { // Show and Hide the password
