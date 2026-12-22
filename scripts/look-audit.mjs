@@ -20,6 +20,7 @@ for (const file of FILES) {
     const ls = /letter-spacing:\s*(\d*\.?\d+)em/.exec(body); if (ls && Number(ls[1]) > .04) say('capitals', `letters spaced ${ls[1]}em apart`);
     if (/(?<!repeating-)(linear|radial|conic)-gradient\(/.test(body)) say('gradient', 'a gradient as decoration; use a flat colour');
     if (/backdrop-filter:\s*(?!none)/.test(body)) say('blur', 'a blurred see-through surface; use a solid one');
+    if (/box-shadow:[^;]*inset [3-9]px 0 0/.test(body)) say('stripe', 'a thick coloured stripe down one side');
     if (/border-(left|inline-start):\s*[3-9]px/.test(body)) say('stripe', 'a thick coloured stripe down one side');
   }
 }

@@ -33,6 +33,12 @@ const calls = await p.evaluate(() => window.__calls.filter(c => /refresh_app|ope
 ok('Update clears the old copies, then opens the app', calls.length === 2 && calls[0].startsWith('refresh_app:{"id":"timemaster"}') && calls[1].startsWith('open_app:'), calls.join(' , '));
 ok('the card says it is updated and open', /TimeMaster is updated to 2\.11\.1 and open/.test(await p.textContent('.card[data-id="timemaster"] .msg')));
 ok('and its button is Open again', (await p.textContent('.card[data-id="timemaster"] .acts .primary')) === 'Open');
+const q = await br.newPage({ viewport: { width: 980, height: 720 } });
+await q.addInitScript(() => { localStorage.setItem('lx-seen', JSON.stringify({ timemaster: '2.10.0' }));
+  const cat = { schema: 1, apps: [{ id: 'timemaster', name: 'TimeMaster', tagline: 'School timetables', colour: '#3b4fd8', icon: 'icons/timemaster.png', open: 'https://fka-tmaster.netlify.app', version_url: 'https://fka-tmaster.netlify.app/assets/version.json' }] };
+  window.__TAURI__ = { core: { invoke: async (cmd) => cmd === 'catalog' ? { catalog: cat, source: 'online' } : cmd === 'state' ? { installed: {}, version: '1.5.1' } : cmd === 'app_info' ? { version: '2.11.1', built: '2026-12-21', notes: [] } : null } }; });
+await q.goto('http://localhost:8141/'); await q.waitForTimeout(1200);
+ok('an app that is not installed never says Update ready: it shows the newest version and Install', (await q.textContent('.card .chip')) === 'Not installed' && /Version 2\.11\.1/.test(await q.textContent('.card .strip')) && (await q.textContent('.card .primary')) === 'Install', await q.textContent('.card .chip'));
 ok('no errors in the window', !errs.length, errs.join(' | '));
 await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/lx-update-after.png' });
 await br.close(); srv.close(); process.exit(bad ? 1 : 0);

@@ -147,8 +147,7 @@ function card(a) {
 function paintInfo(a, c = cardOf(a.id)) {
   if (!c) return;
   const i = info[a.id], v = c.querySelector('.v'), chip = c.querySelector('.chip'), desc = c.querySelector('.desc'), isIn = !!installed[a.id];
-  const nw = isNew(a);
-  c.classList.toggle('newer', nw);
+  const nw = isIn && isNew(a);   // 1.5.1: only an installed app can be behind
   v.replaceChildren();
   if (i) { v.append(el('b', {}, `Version ${nw ? seen[a.id] : i.version}`)); }
   else v.textContent = 'Live web app';
