@@ -47,16 +47,37 @@
     linux: { via: 'Chrome', do: CHROME, tip: 'Some pages also show an install picture at the right of the address bar.' },
   };
   let stepsFor = null;
+  const onPhone = (d) => d === 'android' || d === 'ios';
   function paintSteps() {
-    const d = $('#device').value, s = STEPS[d], a = stepsFor;
+    const d = $('#device').value, s = STEPS[d], a = stepsFor, scan = onPhone(d) && !onPhone(device);
     $('#stTitle').textContent = `Add ${a ? a.name : 'LetxCode Apps'} to your ${d === device ? THIS : PLACE[d]}`;
+    const code = scan ? el('div', { class: 'qr' }) : null;
+    if (code) drawCode(code, a);
     $('#steps ol').replaceChildren(
-      a ? el('li', {}, `Open ${a.name} in ${s.via}. `, d === device ? el('a', { class: 'btn', href: a.open, target: '_blank', rel: 'noopener', text: `Open ${a.name}` }) : null) : el('li', { text: `Open this page in ${s.via}.` }),
+      scan ? el('li', {}, `Scan this with the ${PLACE[d]}\u2019s camera and tap the link${a ? `. Then tap Open` : ''}, so it opens in ${s.via}.`, code) : a ? el('li', {}, `Open ${a.name} in ${s.via}. `, d === device ? el('a', { class: 'btn', href: a.open, target: '_blank', rel: 'noopener', text: `Open ${a.name}` }) : null) : el('li', { text: `Open this page in ${s.via}.` }),
       ...s.do.map((t) => el('li', { text: t })));
     $('#steps .tip').replaceChildren(s.tip, ...(d === 'windows' ? [el('a', { class: 'btn', href: $('#download').href, text: 'Download LetxCode Apps for Windows' })] : []));
   }
   function showSteps(a) { stepsFor = a; $('#device').value = device; paintSteps(); $('#steps').showModal(); }
   $('#device').addEventListener('change', paintSteps);
+
+  // ── QR codes: from this screen to a phone ──
+  async function drawCode(box, a) {
+    try { box.replaceChildren(await LXQR.svg(LXQR.link(a?.id), `QR code that opens ${a ? a.name : 'LetxCode Apps'} on a phone`, 'icon.png')); }
+    catch (e) { box.replaceChildren(el('p', { class: 'qrsay', text: e.message })); }
+  }
+  let coded = null;
+  function showCode(a) {
+    coded = a; $('#qrTitle').textContent = a ? a.name : 'LetxCode Apps'; $('#qrLink').textContent = LXQR.link(a?.id); $('#qrSay').textContent = ''; $('#qrCopy').textContent = 'Copy link';
+    $('#qrCode').replaceChildren(); drawCode($('#qrCode'), a); $('#qr').showModal();
+  }
+  $('#qrSave').addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try { await LXQR.save(LXQR.link(coded?.id), coded ? coded.name : 'LetxCode Apps', 'icon.png'); $('#qrSay').textContent = 'The picture is saved. Print it or send it to anyone.'; } catch (x) { $('#qrSay').textContent = x.message; } finally { b.disabled = false; }
+  });
+  $('#qrCopy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(LXQR.link(coded?.id)); $('#qrCopy').textContent = 'Copied'; } catch { $('#qrSay').textContent = 'Press and hold the link above to copy it.'; }
+  });
 
   // ── The list ──
   let apps = [], reading = 0;
@@ -162,7 +183,7 @@
       finally { send.disabled = false; }
     });
 
-    $('#apBody').replaceChildren(...[top, el('div', { class: 'acts' }, openBtn(a), addBtn(a)),
+    $('#apBody').replaceChildren(...[top, el('div', { class: 'acts' }, openBtn(a), addBtn(a), el('button', { class: 'btn ghost more', type: 'button', text: 'Show QR code', onclick: () => showCode(a) })),
       a.description && a.description !== a.tagline ? el('p', { class: 'about', text: a.description }) : null,
       n?.items?.length ? el('section', {}, el('h3', { text: `What\u2019s new in ${n.version}` }), el('ul', { class: 'news' }, ...n.items.slice(0, 8).map((t) => el('li', { text: t })))) : null,
       form, el('section', {}, el('h3', { text: 'What people say' }), bars, list, say, older)].filter(Boolean));
@@ -176,7 +197,7 @@
     const m = /^#\/app\/([a-z0-9-]+)(\/rate)?$/.exec(location.hash), a = m && apps.find((x) => x.id === m[1]);
     if (a) { from = a.id; showApp(a, !!m[2]); } else { shown++; if ($('#app').open) $('#app').close(); }
   }
-  addEventListener('hashchange', () => { inside = true; if ($('#steps').open) $('#steps').close(); route(); });
+  addEventListener('hashchange', () => { inside = true; for (const d of ['#steps', '#qr']) if ($(d).open) $(d).close(); route(); });
   $('#app').addEventListener('close', () => {
     shown++;
     const h = location.hash;
@@ -191,9 +212,11 @@
 
   // ── The page itself, as an app ──
   let ask = null;
+  if (!onPhone(device)) { $('#ownQr').classList.remove('hide'); $('#shareSelf').classList.add('hide'); drawCode($('#ownQr'), null); }
+  $('#ownQr').addEventListener('click', () => showCode(null)); $('#shareSelf').addEventListener('click', () => showCode(null));
   $('#lede').textContent = `Open an app here, or add it to your ${THIS} so it has its own icon.`;
   $('#download').classList.toggle('hide', device !== 'windows');
-  $('#ownText').textContent = device === 'windows' ? 'On Windows, LetxCode Apps installs each app with one button and keeps it up to date.' : `Keep this page on your ${THIS}: every app in one place, new ones included.`;
+  $('#ownText').textContent = device === 'windows' ? 'On Windows, LetxCode Apps installs each app with one button and keeps it up to date. For a phone, scan the code with its camera.' : `Keep this page on your ${THIS}: every app in one place, new ones included.${onPhone(device) ? '' : ' For a phone, scan the code with its camera.'}`;
   $('#own').classList.toggle('hide', kept); $('#addSelf').classList.toggle('hide', device === 'windows');
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); ask = e; });
   addEventListener('appinstalled', () => $('#own').classList.add('hide'));

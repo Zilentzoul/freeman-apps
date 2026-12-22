@@ -74,6 +74,15 @@ textarea{display:block;resize:vertical}
 .tip{margin-top:12px;color:var(--ink-2);font-size:14px}
 .tip .btn{display:flex;width:fit-content;margin-top:10px}
 
+/* QR codes: dark on white with room around them, so any camera reads them */
+.qr{width:min(100%,300px);aspect-ratio:1;margin:0 auto 14px;border-radius:12px;overflow:hidden;background:#fff;color:#0e1013}
+.qr svg,.scan svg{display:block;width:100%;height:100%;fill:initial;stroke:none}
+#steps .qr{width:200px;margin:12px 0 4px}
+.scan{flex:none;width:112px;height:112px;padding:0;border:0;border-radius:10px;overflow:hidden;background:#fff;cursor:pointer}
+.qrsay{color:var(--ink-2);font-size:14px;text-align:center}
+.qr .qrsay{padding:20px;color:#3a414d}
+.qrlink{margin:10px 0 16px;color:var(--ink-3);font-size:13px;text-align:center;overflow-wrap:anywhere;user-select:all}
+#qrSay{margin-top:12px;min-height:1.5em}
 #app .acts{margin:18px 0}
 #app h3{font:600 17px/1.3 F,Georgia,serif;margin:0 0 10px}
 #app section,#rate{padding:20px 0;border-top:1px solid var(--line)}

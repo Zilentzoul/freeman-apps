@@ -128,3 +128,8 @@ dialog::backdrop{background:rgba(5,6,8,.65)}
 
 @media (max-width:640px){.bar input[type=search]{width:100%;order:9}.ustrip{flex-wrap:wrap}.brand .sub{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* QR codes: dark on white with room around them, so any camera reads them */
+.qr{width:260px;height:260px;margin:4px auto 12px;border-radius:10px;overflow:hidden;background:#fff;color:#0e1013}
+.qr svg{display:block;width:100%;height:100%;stroke:none}
+.qlink{color:var(--ink-3);font-size:12.5px;overflow-wrap:anywhere;user-select:all}

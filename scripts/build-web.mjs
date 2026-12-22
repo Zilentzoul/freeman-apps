@@ -8,6 +8,10 @@ cpSync(new URL('../site/', import.meta.url), out, { recursive: true });
 cpSync(new URL('../ui/icon.png', import.meta.url), new URL('icon.png', out));
 cpSync(new URL('../ui/fonts/', import.meta.url), new URL('fonts/', out), { recursive: true });
 cpSync(new URL('../engine/', import.meta.url), new URL('engine/', out), { recursive: true });
+for (const to of ['', 'engine/']) {   // one maker of QR codes for the launcher, the page and the Engine Room
+  cpSync(new URL('../ui/qr.js', import.meta.url), new URL(`${to}qr.js`, out));
+  cpSync(new URL('../ui/vendor/', import.meta.url), new URL(`${to}vendor/`, out), { recursive: true });
+}
 export const CSP = [
   "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' https: data:", "font-src 'self'",
   "connect-src 'self' https://vzxizzehiqqtnurjqzoj.supabase.co https://api.github.com",
