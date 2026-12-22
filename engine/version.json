@@ -1,7 +1,13 @@
 {
-  "version": "1.1.2",
+  "version": "1.1.3",
   "date": "2026-12-22",
   "notes": [
+    {
+      "version": "1.1.3",
+      "items": [
+        "The Engine Room has its own icon, in amber on charcoal like VoxPulse's and TimeMaster's, in the browser tab and when you add it to a phone or desktop."
+      ]
+    },
     {
       "version": "1.1.2",
       "items": [

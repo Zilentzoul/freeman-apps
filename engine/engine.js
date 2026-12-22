@@ -3,7 +3,7 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
-  const APP_VERSION = '1.1.2';   // the same as version.json, which open pages compare with
+  const APP_VERSION = '1.1.3';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   const sb = window.supabase.createClient(C.url, C.key, {
     auth: { persistSession: true, autoRefreshToken: true, storageKey: 'lx-engine-auth' },
@@ -154,13 +154,13 @@
     const live = el('ul', { class: 'live', 'aria-busy': 'true' });
     const liveNote = el('p', { class: 'live-note', text: 'Reading the list…' });
     const side = el('section', { class: 'side', 'aria-labelledby': 'sideTitle' },
-      el('div', { class: 'lockup' }, el('img', { src: '../icon.png', alt: '', width: 36, height: 36 }),
+      el('div', { class: 'lockup' }, el('img', { src: 'icons/icon.svg', alt: '', width: 36, height: 36 }),
         el('div', {}, el('b', { text: 'LetxCode' }), el('span', { text: 'Engine Room' }))),
       el('div', { class: 'pitch' },
         el('h2', { id: 'sideTitle', text: 'Everything in LetxCode Apps, looked after from one place.' }),
         el('p', { text: 'Add and order apps, see each one\u2019s version as it is checked every hour, answer reviews, and keep an eye on the database behind it all.' })),
       el('div', { class: 'board' }, el('h3', { text: 'In the launcher now' }), live, liveNote));
-    put(el('div', { class: 'gate' }, el('div', { class: 'formside' }, el('div', { class: 'lockup' }, el('img', { src: '../icon.png', alt: '', width: 32, height: 32 }), el('div', {}, el('b', { text: 'LetxCode' }), el('span', { text: 'Engine Room' }))), form), side));
+    put(el('div', { class: 'gate' }, el('div', { class: 'formside' }, el('div', { class: 'lockup' }, el('img', { src: 'icons/icon.svg', alt: '', width: 32, height: 32 }), el('div', {}, el('b', { text: 'LetxCode' }), el('span', { text: 'Engine Room' }))), form), side));
     email.focus();
 
     sb.rpc('lx_catalog').then(({ data, error }) => {
