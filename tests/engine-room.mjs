@@ -54,6 +54,7 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
       db.calls.push('probe:' + body.url);
       if (/inside/.test(body.url)) return json(400, { error: 'PRIVATE: That address leads to a private or local network, so it cannot be looked up.' });
       if (/offline|gone/.test(body.url)) return json(400, { error: 'UNREACHABLE: That address did not answer.' });
+      if (/fka-tmaster/.test(body.url)) return json(200, { name: 'TimeMaster', tagline: '', colour: null, icon_url: null, open_url: 'https://fka-tmaster.netlify.app/login', version_source: 'none', version: null, notes: [], found: ['page'] });
       if (/half/.test(body.url)) return json(200, { name: 'Half', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
       if (/twin/.test(body.url)) return json(200, { name: 'Twin', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
       if (/somebody-else/.test(body.url)) return json(200, { name: 'Other people', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
@@ -122,7 +123,7 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
     const day = (n) => new Date(Date.now() - n * 86400000).toISOString();
     const repo = (o, name, n, x = {}) => ({ name, full_name: `${o}/${name}`, owner: { login: o }, description: null, homepage: null, has_pages: false, fork: false, archived: false, pushed_at: day(n), html_url: `https://github.com/${o}/${name}`, ...x });
     if (path === '/users/Zilentzoul/repos') return gj(r, [repo('Zilentzoul', 'freeman-apps', 0), repo('Zilentzoul', 'newapp', 1, { description: XSS + ' fees' }), repo('Zilentzoul', 'homepage-app', 2, { homepage: 'https://homepage.example.org' }),
-      repo('Zilentzoul', 'lovetoread', 3), repo('Zilentzoul', 'noversion', 4), repo('Zilentzoul', 'offline-app', 5), repo('Zilentzoul', 'a-copy', 6, { fork: true }), repo('Zilentzoul', 'vox-site', 7), repo('Zilentzoul', 'released', 8), repo('Zilentzoul', 'half', 9), repo('Zilentzoul', 'twin', 10), repo('Zilentzoul', 'pages-one', 11, { has_pages: true }), ...(db.moreRepos || [])]);
+      repo('Zilentzoul', 'lovetoread', 3), repo('Zilentzoul', 'noversion', 4), repo('Zilentzoul', 'offline-app', 5), repo('Zilentzoul', 'a-copy', 6, { fork: true }), repo('Zilentzoul', 'vox-site', 7), repo('Zilentzoul', 'released', 8), repo('Zilentzoul', 'half', 9), repo('Zilentzoul', 'twin', 10), repo('Zilentzoul', 'pages-one', 11, { has_pages: true }), repo('Zilentzoul', 'moves-on', 12, { homepage: 'https://fka-tmaster.netlify.app' }), ...(db.moreRepos || [])]);
     if (path === '/users/LetxCodeHQ/repos') return gj(r, [repo('LetxCodeHQ', '.github', 1), repo('LetxCodeHQ', 'letxcode-website', 9)]);
     const cf = (site, hash = 'ae46cd36') => ({ app: { slug: 'cloudflare-workers-and-pages' }, name: 'Cloudflare Pages', details_url: `https://dash.cloudflare.com/?to=/abc/pages/view/${site}/${hash}`, output: { summary: `Preview URL: https://${hash}.${site}.pages.dev` } });
     const nl = (site) => ({ app: { slug: 'netlify' }, name: `Header rules - ${site}`, details_url: `https://app.netlify.com/projects/${site}/deploys/1`, output: { summary: '' } });
@@ -309,6 +310,10 @@ console.log('Engine Room');
   db.slowSave = false;
   await page.click('text=Back to the apps'); await page.waitForSelector('.apps .app');
 
+  await page.click('text=Add an app'); await page.click('button[aria-label="Choose moves-on"]');
+  await page.waitForFunction(() => /already in/.test(document.querySelector('main').textContent));
+  ok(/TimeMaster is already in/.test(await page.textContent('main')), 'an app whose address moves on to its sign-in page is still recognised');
+  await page.click('text=Back to the apps'); await page.waitForSelector('.apps .app');
   // an app removed before is brought back, not added again
   Object.assign(db.apps.find((a) => a.id === 'voxpulse'), { removed_at: new Date().toISOString(), listed: false, github_repo: 'Zilentzoul/vox-site' });
   await page.reload(); await page.waitForSelector('.apps .app');

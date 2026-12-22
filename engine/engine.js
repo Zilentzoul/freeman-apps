@@ -378,7 +378,9 @@
   let projects = null, projectsAt = 0;
   async function loadProjects() {
     if (projects && Date.now() - projectsAt < 120000) return projects;   // a new project shows within two minutes
-    const lists = await Promise.all(C.githubOwners.map((o) => github(`users/${o}/repos?per_page=100&sort=pushed`)));
+    let lists;
+    try { lists = await Promise.all(C.githubOwners.map((o) => github(`users/${o}/repos?per_page=100&sort=pushed`))); }
+    catch (e) { if (projects) return projects; throw e; }   // the list from a few minutes ago is better than none
     if (lists.every((l) => !l)) throw new Error('GITHUB: GitHub did not give the list just now. Try again in a moment, or use a link instead.');
     projects = lists.flatMap((l) => l || []).filter((p) => !p.fork && !p.archived && p.full_name !== C.repo && !p.name.startsWith('.'))
       .sort((a, b) => new Date(b.pushed_at) - new Date(a.pushed_at));
@@ -479,7 +481,7 @@
         const next = found.slice(i + 1).find((x) => placeOf(x) !== placeOf(d.open_url));
         const twin = next ? await probe(next).catch(() => null) : null;
         if (!current()) return;
-        return showCheck({ ...d, name: d.name || p.name, mirror_url: twin && d.name && twin.name === d.name ? next : '', github_repo: p.full_name });
+        return showCheck({ ...d, asked: u, name: d.name || p.name, mirror_url: twin && d.name && twin.name === d.name ? next : '', github_repo: p.full_name });
       } catch (e) { tried = tried || `${u} did not open: ${plain(e)}`; }
     }
     if (current()) showAsk(p, tried);
@@ -505,7 +507,7 @@
         next.textContent = 'Looking…';
         try {
           const d = await withRelease(await probe(u), p);
-          if (current()) showCheck({ ...d, name: d.name || p?.name || '', github_repo: p?.full_name || d.github_repo || '' });
+          if (current()) showCheck({ ...d, asked: u, name: d.name || p?.name || '', github_repo: p?.full_name || d.github_repo || '' });
         } catch (x) { if (current()) { err.textContent = plain(x); hand.classList.remove('hide'); } }
       });
     });
@@ -516,7 +518,7 @@
   // The card, as the launcher will show it, and the one button. Or, when the app is there already, that.
   function showCheck(d) {
     ++addRun;
-    const there = appAt(d.open_url, d.mirror_url);
+    const there = appAt(d.open_url, d.mirror_url, d.asked);
     if (there) {
       put(header('Add an app', '', backBtn()),
         el('section', { class: 'panel narrow' }, el('div', { class: 'preview flat' }, iconOf(there), el('div', { class: 'meta' }, el('b', { text: there.name }), el('span', { text: there.open_url }))),

@@ -13,7 +13,7 @@ const fail = (code, msg) => { throw new Error(`${code}: ${msg}`); };
 export function clean(s, max) {
   return String(s ?? '')
     .replace(/[\u0000-\u001f\u007f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, '')
-    .replace(/\s+/g, ' ').trim().slice(0, max);
+    .replace(/\s+/g, ' ').trim().slice(0, max).replace(/[\ud800-\udbff]$/, '');   // never half an emoji
 }
 
 const VERSION = /^\d{1,6}(\.\d{1,6}){0,3}$/;
@@ -172,9 +172,9 @@ function decode(s) {
 function readPage(html) {
   const head = html.slice(0, 200000);
   const out = { icons: [] };
-  const t = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(head);
+  const t = /<title(?:\s[^<>]{0,200})?>([^<]{1,1000})/i.exec(head);
   if (t) out.title = decode(t[1]);
-  for (const tag of head.match(/<(meta|link)\b[^>]*>/gi) || []) {
+  for (const tag of head.match(/<(meta|link)\b[^<>]{0,3000}>/gi) || []) {
     const name = (attr(tag, 'name') || '').toLowerCase(), rel = (attr(tag, 'rel') || '').toLowerCase();
     if (name === 'description' && out.description == null) out.description = decode(attr(tag, 'content') || '');
     const prop = (attr(tag, 'property') || '').toLowerCase();
@@ -200,7 +200,7 @@ function colour(c) {
 // the phone icon, then the largest favicon, and last the /favicon.ico every browser asks for.
 function iconsOf(manIcons, manBase, linked, base) {
   const all = [];
-  const add = (src, at, sizes, type, kind) => {
+  const add = (src, at, sizes, type, kind, purpose = '') => {
     if (typeof src !== 'string' || !src) return;
     let u; try { u = new URL(src, at); } catch { return; }
     if (u.protocol !== 'https:') return;
@@ -211,27 +211,32 @@ function iconsOf(manIcons, manBase, linked, base) {
       if (m && m[1] !== m[2]) return;            // a wide picture is not an icon
       if (m) size = Math.max(size, Number(m[1]));
     }
-    const rank = !svg && kind === 'manifest' && size >= 192 ? 5 : svg ? 4 : kind === 'touch' ? 3 : kind === 'last' ? 0 : 1;
+    const uses = String(purpose || 'any').toLowerCase().split(/\s+/);
+    if (!uses.includes('any') && !uses.includes('maskable')) return;   // a one-colour shape for status bars
+    const rank = !uses.includes('any') ? 2 : !svg && kind === 'manifest' && size >= 192 ? 5 : svg ? 4 : kind === 'touch' ? 3 : kind === 'last' ? 0 : 1;
     all.push({ url: u.href, rank, size });
   };
-  for (const ic of Array.isArray(manIcons) ? manIcons.slice(0, 50) : []) if (ic && typeof ic === 'object') add(ic.src, manBase, ic.sizes, ic.type, 'manifest');
+  for (const ic of Array.isArray(manIcons) ? manIcons.slice(0, 50) : []) if (ic && typeof ic === 'object') add(ic.src, manBase, ic.sizes, ic.type, 'manifest', ic.purpose);
   for (const ic of linked) add(ic.src, base, ic.sizes, ic.type, ic.touch ? 'touch' : 'link');
-  add('/favicon.ico', base, '', '', 'last');
+  // on a site shared by many projects, only the project's own
+  add(base.hostname.endsWith('.github.io') ? 'favicon.ico' : '/favicon.ico', base, '', '', 'last');
   all.sort((x, y) => y.rank - x.rank || y.size - x.size);
   return [...new Set(all.map((x) => x.url))].slice(0, 6);
 }
 // The first of them that is there and really is a picture (some sites answer a missing file with a page).
 async function realIcon(urls, deps) {
   const got = await Promise.all(urls.map(async (u) => {
-    try { const r = await safeGet(u, deps, 'image/*', 'type'); return r.status === 200 && r.type.startsWith('image/'); } catch { return false; }
+    try { const r = await safeGet(u, deps, 'image/*', 'type'); return r.status === 200 && (r.type.startsWith('image/') || (/^(application\/octet-stream)?$/.test(r.type) && /\.ico$/i.test(new URL(r.url).pathname))); } catch { return false; }
   }));
   return urls.find((_, i) => got[i]) ?? null;
 }
 
 // "TimeMaster — School timetables" is a name and a short line.
 function split(title) {
-  const m = /^(.{2,}?)\s*(?:\s[-–—|·•]\s|:\s)\s*(.+)$/.exec(clean(title, 300));
-  return m ? [m[1], m[2]] : [clean(title, 300), ''];
+  const t = clean(title, 300), m = /\s[-–—|·•]\s/.exec(t);
+  if (!m) return [t, ''];
+  const a = t.slice(0, m.index), b = t.slice(m.index + 3);
+  return /^(home|home ?page|welcome|index|log ?in|sign ?in|dashboard)$/i.test(a) ? [b, ''] : [a, b];
 }
 // One line for a card: the first sentence if it fits, else as many whole words as do.
 function oneLine(text, max) {
@@ -239,7 +244,7 @@ function oneLine(text, max) {
   if (t.length <= max) return t;
   const first = /^.+?[.!?](?=\s)/.exec(t)?.[0];
   if (first && first.length <= max) return first;
-  return t.slice(0, max - 1).replace(/\s+\S*$/, '').replace(/[\s,;:.-]+$/, '') + '…';
+  return t.slice(0, max - 1).replace(/\s+\S*$/, '').replace(/[\ud800-\udbff]$/, '').replace(/[\s,;:.-]+$/, '') + '…';
 }
 const KINDS = [
   ['school', /\b(schools?|class(es|room)?|teachers?|students?|pupils?|lessons?|timetables?|exams?|education|learn(ing|ers?)?)\b/i],

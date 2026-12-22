@@ -157,19 +157,21 @@ end $$;
 -- Deleting a review removes it from the kept copies too.
 create or replace function public.lx_moderate(p_ids bigint[], p_action text) returns int
 language plpgsql security definer set search_path = public as $$
-declare v_who text := lx_need_owner(); v_n int; v_app text;
+declare v_who text := lx_need_owner(); v_n int; v_app text; v_gone text[];
 begin
   if p_ids is null or cardinality(p_ids) not between 1 and 200 then raise exception 'BAD_INPUT: Choose from 1 to 200 reviews.'; end if;
   if p_action not in ('publish', 'hide', 'delete') then raise exception 'BAD_INPUT: Publish, Hide or Delete.'; end if;
   -- 1.0.3: the change is kept with its app, when the reviews are all of one app
   select case when count(distinct app_id) = 1 then min(app_id) end into v_app from lx_ratings where id = any(p_ids);
   if p_action = 'delete' then
+    select coalesce(array_agg(app_id || ' ' || device_hash), '{}') into v_gone from lx_ratings where id = any(p_ids);
     delete from lx_ratings where id = any(p_ids);
     get diagnostics v_n = row_count;
     -- 1.1.0: deleted means gone, so it leaves the kept copies as well
+    -- (found by app and device, as a review put back from a copy can have a new number)
     update lx_copies set data = jsonb_set(data, '{ratings}', (select coalesce(jsonb_agg(x), '[]'::jsonb)
-        from jsonb_array_elements(data->'ratings') x where not (x->>'id')::bigint = any(p_ids)))
-      where exists (select 1 from jsonb_array_elements(data->'ratings') x where (x->>'id')::bigint = any(p_ids));
+        from jsonb_array_elements(data->'ratings') x where not ((x->>'app_id') || ' ' || (x->>'device_hash')) = any(v_gone)))
+      where exists (select 1 from jsonb_array_elements(data->'ratings') x where ((x->>'app_id') || ' ' || (x->>'device_hash')) = any(v_gone));
   else
     update lx_ratings set status = case p_action when 'publish' then 'published' else 'hidden' end where id = any(p_ids);
     get diagnostics v_n = row_count;

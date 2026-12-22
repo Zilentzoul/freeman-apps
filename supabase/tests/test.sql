@@ -339,3 +339,13 @@ select t_as('authenticated', null, 'felix@example.com');
 select lx_moderate((select array_agg(id) from t_del), 'delete');
 reset role;
 select t_ok((select count(*) from lx_copies where data::text like '%024 000 0000%') = 0 and (select count(*) from lx_copies where data::text like '%Kept words%') >= 2, 'its words are in none of them, and the others still are');
+
+insert into lx_ratings (app_id, device_hash, stars, review, status) values ('voxpulse', 'moved', 1, 'Private words', 'published');
+select lx_make_copy('weekly');
+update lx_ratings set id = id + 5000 where device_hash = 'moved';
+drop table t_del; create temp table t_del as select id from lx_ratings where device_hash = 'moved'; grant select on t_del to authenticated;
+select t_as('authenticated', null, 'felix@example.com');
+select lx_moderate((select array_agg(id) || null::bigint from t_del), 'delete');
+reset role;
+select t_ok((select count(*) from lx_copies where data::text like '%Private words%') = 0, 'even when it had a different number in an older copy');
+select t_ok((select count(*) from lx_copies where data::text like '%Kept words%') >= 2, 'and nothing else is taken out of them');

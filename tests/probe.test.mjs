@@ -203,3 +203,31 @@ test('a long line with no full stop is cut between words', async () => {
   const r = await probe('https://a.example.org', web({ 'https://a.example.org/': { body: `<title>X app</title><meta name="description" content="${'timetable '.repeat(20)}">` } }).deps);
   assert.ok(r.tagline.length <= 90 && /timetable…$/.test(r.tagline), r.tagline);
 });
+
+test('a page built to be slow to read is read quickly', async () => {
+  for (const bit of ['<meta ', '<link ', '<title ', '<title>', '<link rel="icon" href="']) {
+    const t = Date.now();
+    await probe('https://a.example.org', web({ 'https://a.example.org/': { body: bit.repeat(200000 / bit.length) } }).deps);
+    assert.ok(Date.now() - t < 500, `${bit} took ${Date.now() - t} ms`);
+  }
+});
+test('"Home | FKA Portal" is called FKA Portal, and a colon is part of a name', async () => {
+  const nameOf = async (t) => (await probe('https://a.example.org', web({ 'https://a.example.org/': { body: `<title>${t}</title>` } }).deps)).name;
+  assert.equal(await nameOf('Home | FKA Portal'), 'FKA Portal');
+  assert.equal(await nameOf('Quiz 2: Fractions'), 'Quiz 2: Fractions');
+});
+test('a one-colour or masked icon does not beat the ordinary one', async () => {
+  const files = { 'https://a.example.org/mono.png': IMG(), 'https://a.example.org/mask.png': IMG(), 'https://a.example.org/any.png': IMG() };
+  assert.equal(await iconOf('<link rel="manifest" href="/m.json">', files, { name: 'Fees', icons: [{ src: '/mono.png', sizes: '512x512', purpose: 'monochrome' }, { src: '/mask.png', sizes: '512x512', purpose: 'maskable' }, { src: '/any.png', sizes: '192x192' }] }), 'https://a.example.org/any.png');
+});
+test('a project page on a shared site uses its own favicon, not the site\u2019s', async () => {
+  const w = web({ 'https://me.github.io/fees/': page(''), 'https://me.github.io/favicon.ico': IMG('image/x-icon') });
+  assert.equal((await probe('https://me.github.io/fees/', w.deps)).icon_url, null);
+});
+test('a favicon.ico sent without its type still counts', async () => {
+  assert.equal(await iconOf('', { 'https://a.example.org/favicon.ico': IMG('application/octet-stream') }), 'https://a.example.org/favicon.ico');
+});
+test('text is never cut through the middle of an emoji', async () => {
+  const r = await probe('https://a.example.org', web({ 'https://a.example.org/': { body: `<title>X</title><meta name="description" content="${'a'.repeat(599)}😀 more">` } }).deps);
+  assert.ok(r.description.isWellFormed() && r.tagline.isWellFormed());
+});
