@@ -82,13 +82,22 @@ body.out main{padding:0}
 .signin .lede{color:var(--ink-2);font-size:14px;margin:8px 0 26px}
 .signin label.f{margin:0 0 6px}
 .signin label.f>span,.signin .pw>label{display:block;font-weight:600;font-size:13px;margin-bottom:6px}
-.signin #email{margin-bottom:16px}
+.signin #login{margin-bottom:16px}
+.signin .pw+.pw,.panel .pw{margin-bottom:16px}
+.signin .pw+.pw{margin-top:16px}
+.panel .pw>label{display:block;font-weight:600;font-size:13px;margin-bottom:5px}
+.signin .under{width:100%;margin-top:6px;min-height:42px}
+.sent{color:var(--ink);font-size:13.5px;line-height:1.55;margin-top:12px}
+.sent:empty{display:none}
+.panel>.hint{margin:0 0 14px;font-size:12.5px}
 .signin input{min-height:46px;font-size:15px;padding:10px 13px}
 .signin input:focus{border-color:var(--gold);outline:0;box-shadow:0 0 0 3px rgba(224,162,27,.18)}
 .pwbox{position:relative}
 .pwbox input{padding-right:70px}
 .reveal{position:absolute;right:5px;top:50%;transform:translateY(-50%);min-height:36px;min-width:56px;padding:0 10px;border:0;border-radius:5px;background:none;color:var(--ink-2);font:600 13px J,sans-serif;cursor:pointer}
 .reveal:hover{color:var(--ink);background:rgba(255,255,255,.05)}
+.pw .hint{margin-top:7px;line-height:1.5}
+.nav i{font-style:normal}
 .caps{display:block;color:var(--warn);font-size:12.5px;margin-top:6px}
 .btn.block{width:100%;min-height:46px;margin-top:22px;font-size:14.5px}
 .signin .err{min-height:1.5em}
@@ -249,7 +258,8 @@ dialog.confirm .row{margin-top:16px}
 @media (max-width:759px){
   .shell{flex-direction:column}
   .nav{flex-direction:row;width:auto;padding:6px 8px;gap:4px;border-right:0;border-bottom:1px solid var(--line);overflow-x:auto;position:sticky;top:52px;z-index:4}
-  .nav button{flex:1 0 auto;justify-content:center;padding:8px 10px;min-height:40px}
+  .nav button{flex:1 0 auto;justify-content:center;gap:5px;padding:8px 6px;min-height:40px}
+  .nav i{display:none}
   .nav button[aria-current=page]{box-shadow:inset 0 -2px 0 var(--gold)}
   .nav button span{font-size:12.5px}
   .nav button svg{display:none}
@@ -257,7 +267,7 @@ dialog.confirm .row{margin-top:16px}
   .head h1{font-size:22px}
   .acts-list li{grid-template-columns:1fr}
 }
-@media (max-width:380px){.sub{display:none}}
+@media (max-width:380px){.nav{gap:0;padding:6px 4px}.nav button{padding:8px 4px}.sub{display:none}}
 .sub2{font:600 15px/1.3 F,Georgia,serif;color:var(--ink-2);margin:26px 0 10px}
 
 /* QR codes: dark on white with room around them, so any camera reads them */

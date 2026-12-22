@@ -3,8 +3,11 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
-  const APP_VERSION = '1.3.0';   // the same as version.json, which open pages compare with
+  const APP_VERSION = '1.4.0';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
+  // Arriving from a password-reset email: read before the library takes the link's secret part out of the address.
+  const LINK = { token: /[#&]type=recovery(&|$)/.test(location.hash) && /[#&]access_token=([^&]+)/.exec(location.hash)?.[1], bad: /[#&]error(_code)?=/.test(location.hash) };
+  const MIN_PASS = 10;
   const sb = window.supabase.createClient(C.url, C.key, {
     auth: { persistSession: true, autoRefreshToken: true, storageKey: 'lx-engine-auth' },
   });
@@ -93,63 +96,161 @@
   // 30 minutes: opening it again after longer away asks to sign in.
   const LAST = 'lx-engine-last';
   const stored = () => { try { return Number(localStorage.getItem(LAST)) || 0; } catch { return 0; } };
-  let session = null, lastUse = Date.now(), view = 'apps';
+  let session = null, me = { email: '', username: '' }, lastUse = Date.now(), view = 'apps';
+  let inside = false;  // the Engine Room is open, not the sign-in or the form a reset link opens
   let dirty = false;   // something typed in an app's form that is not saved
   function touch() {
     lastUse = Date.now();
-    try { if (lastUse - stored() > 15000) localStorage.setItem(LAST, String(lastUse)); } catch { /* private mode: this page only */ }
+    try { if (inside && lastUse - stored() > 15000) localStorage.setItem(LAST, String(lastUse)); } catch { /* private mode: this page only */ }
   }
   async function signOut(msg) {
     for (const d of [$('#confirm'), $('#qr')]) if (d.open) d.close();
     try { await sb.auth.signOut({ scope: 'local' }); } catch { /* signed out anyway */ }
     try { localStorage.removeItem(LAST); } catch { /* fine */ }
-    appQuery = ''; appFilter = 'all'; actQuery = ''; actKind = 'all'; actPage = 0; clearReviews(); revTab = 'pending'; apps = []; view = 'apps'; dirty = false;
+    appQuery = ''; appFilter = 'all'; actQuery = ''; actKind = 'all'; actPage = 0; me = { email: '', username: '' }; clearReviews(); revTab = 'pending'; apps = []; view = 'apps'; dirty = false;
     session = null; showSignIn(msg);
   }
   ['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => { if (session) touch(); }, { passive: true }));
   setInterval(() => { if (session && Date.now() - lastUse > IDLE_MIN * 60000) signOut(`Signed out after ${IDLE_MIN} minutes away.`); }, 30000);
 
-  // The sign-in: on a wide screen, what is in LetxCode Apps right now (the public catalog, read with the public key)
-  // beside the form; on a phone, the form first and the list under it.
-  function showSignIn(msg = '') {
-    document.body.classList.add('out');
-    $('#nav').classList.add('hide'); $('#signout').classList.add('hide'); $('#who').textContent = '';
-    const err = el('p', { class: 'err', role: 'alert', text: msg });
-    const email = el('input', { type: 'email', id: 'email', autocomplete: 'username', required: true, spellcheck: 'false', autocapitalize: 'off' });
-    const pass = el('input', { type: 'password', id: 'password', autocomplete: 'current-password', required: true, spellcheck: 'false', autocapitalize: 'off' });
-    const caps = el('small', { class: 'caps hide', id: 'caps', text: 'Caps Lock is on.' });
-    const reveal = el('button', { class: 'reveal', type: 'button', text: 'Show', 'aria-label': 'Show the password', 'aria-pressed': 'false', 'aria-controls': 'password' });
+  // A password box with Show and a Caps Lock warning. hide() puts it back to dots before it is sent, so the browser
+  // never keeps it as plain text.
+  function passField(id, label, autocomplete, hint) {
+    const input = el('input', { type: 'password', id, autocomplete, required: true, spellcheck: 'false', autocapitalize: 'off' });
+    const caps = el('small', { class: 'caps hide', text: 'Caps Lock is on.' });
+    const what = label.charAt(0).toLowerCase() + label.slice(1);
+    const reveal = el('button', { class: 'reveal', type: 'button', text: 'Show', 'aria-label': `Show the ${what}`, 'aria-pressed': 'false', 'aria-controls': id });
     const shown = (on) => {
-      pass.type = on ? 'text' : 'password';
+      input.type = on ? 'text' : 'password';
       reveal.textContent = on ? 'Hide' : 'Show'; reveal.setAttribute('aria-pressed', String(on));
-      reveal.setAttribute('aria-label', on ? 'Hide the password' : 'Show the password');
+      reveal.setAttribute('aria-label', `${on ? 'Hide' : 'Show'} the ${what}`);
     };
-    reveal.addEventListener('click', () => { shown(pass.type === 'password'); pass.focus(); });
+    reveal.addEventListener('click', () => { shown(input.type === 'password'); input.focus(); });
     const capsCheck = (e) => caps.classList.toggle('hide', !e.getModifierState?.('CapsLock'));
-    pass.addEventListener('keydown', capsCheck); pass.addEventListener('keyup', capsCheck);
-    pass.addEventListener('blur', () => caps.classList.add('hide'));
+    input.addEventListener('keydown', capsCheck); input.addEventListener('keyup', capsCheck);
+    input.addEventListener('blur', () => caps.classList.add('hide'));
+    return { input, hide: () => shown(false),
+      box: el('div', { class: 'f pw' }, el('label', { for: id, text: label }), el('div', { class: 'pwbox' }, input, reveal), hint ? el('small', { class: 'hint', text: hint }) : null, caps) };
+  }
+  const swapForm = (form) => { $('form.signin').replaceWith(form); $('input:not([hidden])', form).focus(); };
+  const NO_MATCH = 'That username or email and password do not match.';
+
+  function signInForm(msg = '') {
+    const err = el('p', { class: 'err', role: 'alert', text: msg });
+    const login = el('input', { type: 'text', id: 'login', autocomplete: 'username', required: true, spellcheck: 'false', autocapitalize: 'none', maxlength: 200 });
+    const pass = passField('password', 'Password', 'current-password');
     const go = el('button', { class: 'btn gold block', type: 'submit', text: 'Sign in' });
     const form = el('form', { class: 'signin', novalidate: true, 'aria-labelledby': 'siTitle' },
       el('h1', { id: 'siTitle', text: 'Sign in' }),
       el('p', { class: 'lede', text: 'Use the LetxCode owner account. Other accounts are signed out straight away.' }),
-      el('label', { class: 'f', for: 'email' }, el('span', { text: 'Email' })), email,
-      el('div', { class: 'f pw' }, el('label', { for: 'password', text: 'Password' }), el('div', { class: 'pwbox' }, pass, reveal), caps),
-      go, err,
+      el('label', { class: 'f', for: 'login' }, el('span', { text: 'Username or email' })), login,
+      pass.box, go, err,
+      el('button', { class: 'btn ghost under', type: 'button', text: 'Forgot your password?', onclick: () => swapForm(forgotForm(login.value.trim())) }),
       el('p', { class: 'fine', text: `For your safety, the Engine Room signs you out after ${IDLE_MIN} minutes without a tap or key, even if this page stays open.` }));
     form.addEventListener('submit', async (e) => {
-      e.preventDefault(); err.textContent = ''; shown(false);
-      if (!email.value.trim() || !pass.value) { err.textContent = 'Type your email and password.'; (email.value.trim() ? pass : email).focus(); return; }
+      e.preventDefault(); err.textContent = ''; pass.hide();
+      const typed = login.value.trim();
+      if (!typed || !pass.input.value) { err.textContent = 'Type your username or email, and your password.'; (typed ? pass.input : login).focus(); return; }
       await busy(go, async () => {
         go.textContent = 'Signing in…';
-        const { data, error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
-        if (error) { err.textContent = /invalid/i.test(error.message) ? 'That email and password do not match.' : plain(error); return; }
+        let email = typed;
+        if (!typed.includes('@')) {   // a username: the database gives its email back only when the password is right too
+          const { data, error } = await sb.rpc('lx_sign_in_email', { p_username: typed, p_password: pass.input.value });
+          if (error) { err.textContent = plain(error); return; }
+          if (data?.error === 'TOO_MANY') { err.textContent = 'Too many wrong tries. Wait 15 minutes, or sign in with your email.'; return; }
+          if (!data?.email) { err.textContent = NO_MATCH; return; }
+          email = data.email;
+        }
+        const { data, error } = await sb.auth.signInWithPassword({ email, password: pass.input.value });
+        if (error) { err.textContent = /invalid/i.test(error.message) ? NO_MATCH : plain(error); return; }
         session = data.session;
         let owner = false;
         try { owner = await rpc('lx_is_owner'); } catch { owner = false; }
-        if (!owner) { await sb.auth.signOut({ scope: 'local' }); session = null; err.textContent = 'This sign-in is not LetxCode\u2019s owner, so it was signed out.'; return; }
-        pass.value = ''; enter();
+        if (!owner) { await sb.auth.signOut({ scope: 'local' }); session = null; err.textContent = NOT_OWNER; return; }
+        pass.input.value = ''; enter();
       });
     });
+    return form;
+  }
+  const NOT_OWNER = 'This sign-in is not LetxCode\u2019s owner, so it was signed out.';
+
+  // Forgot your password?: Supabase emails a link that comes back here. The answer never says whether the email is right.
+  function forgotForm(typed = '') {
+    const err = el('p', { class: 'err', role: 'alert' }), sent = el('p', { class: 'sent', role: 'status' });
+    const email = el('input', { type: 'text', inputmode: 'email', id: 'resetEmail', autocomplete: 'email', required: true, spellcheck: 'false', autocapitalize: 'none', maxlength: 200 });
+    email.value = typed.includes('@') ? typed : '';
+    const go = el('button', { class: 'btn gold block', type: 'submit', text: 'Send the link' });
+    const form = el('form', { class: 'signin', novalidate: true, 'aria-labelledby': 'siTitle' },
+      el('h1', { id: 'siTitle', text: 'Choose a new password' }),
+      el('p', { class: 'lede', text: 'Type the owner\u2019s email. A link to choose a new password is sent there. It works once, for one hour.' }),
+      el('label', { class: 'f', for: 'resetEmail' }, el('span', { text: 'Email' })), email, go, err, sent,
+      el('button', { class: 'btn ghost under', type: 'button', text: 'Back to sign in', onclick: () => swapForm(signInForm()) }));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault(); err.textContent = ''; sent.textContent = '';
+      const to = email.value.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { err.textContent = to && !to.includes('@') ? 'Type the email address, not the username: the link is sent by email.' : 'Type the full email address.'; email.focus(); return; }
+      await busy(go, async () => {
+        go.textContent = 'Sending…';
+        const { error } = await sb.auth.resetPasswordForEmail(to, { redirectTo: new URL('.', location.href).href });
+        if (error?.status === 429) { const n = /after (\d+) second/.exec(error.message)?.[1]; err.textContent = n ? `A link was asked for a moment ago. Try again in ${n} seconds.` : 'Too many links were asked for. Try again in an hour.'; return; }
+        if (error) { err.textContent = plain(error); return; }
+        sent.textContent = 'If that is the owner\u2019s email, the link is on its way. Look in Spam too if it is not there in a few minutes.';
+      });
+    });
+    return form;
+  }
+
+  // Saves a new password, ends every other sign-in and writes in Activity that it happened. Answers what went wrong, or ''.
+  function badPair(a, b) {
+    return a.length < MIN_PASS ? `Use at least ${MIN_PASS} characters.` : a.length > 72 ? 'Use at most 72 characters.' : a !== b ? 'The two new passwords are not the same.' : '';
+  }
+  async function savePassword(password, linkFor) {
+    const { error } = await sb.auth.updateUser({ password });
+    if (error) {
+      if (error.code === 'same_password') return 'That is the password you have now. Choose a different one.';
+      if (error.code === 'weak_password') return 'That password is too easy to guess. Choose a longer or less common one.';
+      if (error.name === 'AuthSessionMissingError' || error.code === 'session_not_found' || error.status === 401 || error.status === 403) return 'This sign-in has ended, so nothing was changed. Ask for a new link.';
+      return plain(error);
+    }
+    // After a reset link: sign in afresh, so the link's own sign-in ends with the others and the link in the browser's
+    // history opens nothing.
+    if (linkFor) { const r = await sb.auth.signInWithPassword({ email: linkFor, password }); if (r.data?.session) session = r.data.session; }
+    let ended = false;
+    try { ended = !(await sb.auth.signOut({ scope: 'others' })).error; } catch { /* said below */ }
+    try { await rpc('lx_password_changed'); } catch { /* the password is saved; only the note in Activity is missing */ }
+    toast(ended ? 'Your new password is saved. Every other device is signed out.' : 'Your new password is saved, but other devices could not be signed out. Change it once more to try again.', !ended);
+    return '';
+  }
+  // When a reset link opened its form: kept in this browser, so a reload and a second tab show the same form, for as long
+  // as anyone may be away. Only a link Supabase accepted sets it, and signing in or out takes it away.
+  const NEWPASS = 'lx-engine-newpass';
+  function newPassForm(email, username) {
+    const err = el('p', { class: 'err', role: 'alert' });
+    const a = passField('rPass', 'New password', 'new-password', `At least ${MIN_PASS} characters. A short sentence is easy to remember and hard to guess.`), b = passField('rAgain', 'New password again', 'new-password');
+    const go = el('button', { class: 'btn gold block', type: 'submit', text: 'Save the new password' });
+    const form = el('form', { class: 'signin', novalidate: true, 'aria-labelledby': 'siTitle' },
+      el('h1', { id: 'siTitle', text: 'Choose a new password' }),
+      el('p', { class: 'lede', text: `For ${email}. The old password stops working as soon as you save, and every other device is signed out.` }),
+      el('input', { type: 'text', autocomplete: 'username', value: username || email, hidden: true }), a.box, b.box, go, err,
+      el('button', { class: 'btn ghost under', type: 'button', text: 'Cancel and sign out', onclick: () => signOut('Nothing was changed.') }));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault(); a.hide(); b.hide(); err.textContent = badPair(a.input.value, b.input.value);
+      if (err.textContent) return;
+      await busy(go, async () => {
+        go.textContent = 'Saving…'; err.textContent = await savePassword(a.input.value, email);
+        if (!err.textContent && session) enter();
+      });
+    });
+    return form;
+  }
+
+  // The sign-in page: on a wide screen, what is in LetxCode Apps right now (the public catalog, read with the public key)
+  // beside the form; on a phone, the form first and the list under it.
+  function showSignIn(msg = '') { mem(browser, NEWPASS, null); showGate(signInForm(msg)); }
+  function showGate(form) {
+    inside = false;
+    document.body.classList.add('out');
+    $('#nav').classList.add('hide'); $('#signout').classList.add('hide'); $('#who').textContent = '';
 
     const live = el('ul', { class: 'live', 'aria-busy': 'true' });
     const liveNote = el('p', { class: 'live-note', text: 'Reading the list…' });
@@ -161,7 +262,7 @@
         el('p', { text: 'Add and order apps, see each one\u2019s version as it is checked every hour, answer reviews, and keep an eye on the database behind it all.' })),
       el('div', { class: 'board' }, el('h3', { text: 'In the launcher now' }), live, liveNote));
     put(el('div', { class: 'gate' }, el('div', { class: 'formside' }, el('div', { class: 'lockup' }, el('img', { src: 'icons/icon.svg', alt: '', width: 32, height: 32 }), el('div', {}, el('b', { text: 'LetxCode' }), el('span', { text: 'Engine Room' }))), form), side));
-    email.focus();
+    $('input:not([hidden])', form).focus();
 
     sb.rpc('lx_catalog').then(({ data, error }) => {
       live.removeAttribute('aria-busy');
@@ -178,9 +279,11 @@
   }
 
   function enter() {
+    inside = true; mem(browser, NEWPASS, null);
     document.body.classList.remove('out');
     $('#nav').classList.remove('hide'); $('#signout').classList.remove('hide');
-    $('#who').textContent = session?.user?.email || '';
+    me = { email: session?.user?.email || '', username: '' }; $('#who').textContent = me.email;
+    rpc('lx_me').then((m) => { if (session && m) { me = m; $('#who').textContent = m.username || m.email; } }).catch(() => { /* the email stays */ });
     try { localStorage.setItem(LAST, String(Date.now())); } catch { /* fine */ }
     lastUse = Date.now(); go(view === 'edit' ? 'apps' : view);
   }
@@ -194,7 +297,7 @@
     for (const b of document.querySelectorAll('#nav button')) {
       if (b.dataset.view === here) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     }
-    ({ apps: showApps, edit: showEdit, reviews: showReviews, system: showSystem, activity: showActivity })[v](arg);
+    ({ apps: showApps, edit: showEdit, reviews: showReviews, system: showSystem, activity: showActivity, account: showAccount })[v](arg);
     main.focus({ preventScroll: true }); scrollTo(0, 0);
   }
 
@@ -792,12 +895,13 @@
     save_app: (d, id) => `Saved ${d.name || id}`, order_apps: () => 'Changed the order of the apps', set_listed: (d, id) => `${d.listed ? 'Showed' : 'Hid'} ${nameOf(id)}`,
     remove_app: (d, id) => `Removed ${nameOf(id)}`, moderate: (d, id) => `${{ publish: 'Published', hide: 'Hid', delete: 'Deleted' }[d.action] || 'Changed'} ${d.count} review${d.count == 1 ? '' : 's'}${id ? ` of ${nameOf(id)}` : ''}`,
     check_now: (d, id) => `Checked ${nameOf(id)}\u2019s version`, save_copy: () => 'Saved a copy of everything',
+    set_username: (d) => d.removed ? 'Stopped using a username' : 'Changed the username', set_password: () => 'Changed the password',
   };
   let actQuery = '', actKind = 'all';
   async function showActivity(page) {
     if (page != null) actPage = page;
     const kind = el('select', { id: 'actKind', 'aria-label': 'Which changes' },
-      ...[['all', 'All changes'], ['apps', 'Apps'], ['reviews', 'Reviews'], ['checks', 'Version checks']].map(([v, t]) => el('option', { value: v, text: t })));
+      ...[['all', 'All changes'], ['apps', 'Apps'], ['reviews', 'Reviews'], ['checks', 'Version checks'], ['signin', 'Sign-in']].map(([v, t]) => el('option', { value: v, text: t })));
     kind.value = actKind;
     const box = el('div', { 'aria-live': 'polite' });
     let asked = 0;
@@ -823,6 +927,50 @@
       el('div', { class: 'tools' }, searchBox('actSearch', 'Search the activity', 'Search by app, change or who made it', actQuery, (v) => { actQuery = v; actPage = 0; }, () => load()), kind),
       box);
     await load();
+  }
+
+  // ── Account: the owner's username and password ───────────────────────────────────────────────────
+  async function showAccount() {
+    loading();
+    try { me = await rpc('lx_me'); } catch (e) { return here('account') ? failed(e, showAccount) : undefined; }
+    if (!here('account')) return;
+    const uErr = el('p', { class: 'err', role: 'alert' });
+    const name = el('input', { type: 'text', id: 'username', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'none', maxlength: 32, value: me.username });
+    const uGo = el('button', { class: 'btn white', type: 'submit', text: 'Save the username' });
+    const user = el('form', { class: 'panel', id: 'userForm', novalidate: true }, el('h2', { text: 'Your username' }),
+      el('label', { class: 'f' }, el('span', { text: 'Username' }), name, el('small', { text: '3 to 32 letters, numbers, dots, dashes or underscores. Capitals make no difference when you sign in. Leave it empty to use only your email.' })), uGo, uErr);
+    user.addEventListener('submit', async (e) => {
+      e.preventDefault(); uErr.textContent = '';
+      await busy(uGo, async () => {
+        uGo.textContent = 'Saving…';
+        try { me.username = (await rpc('lx_set_username', { p_username: name.value })).username; }
+        catch (x) { uErr.textContent = plain(x); return; }
+        name.value = me.username; $('#who').textContent = me.username || me.email;
+        toast(me.username ? `Saved. Sign in with ${me.username} or your email.` : 'Saved. Sign in with your email.');
+      });
+    });
+
+    const pErr = el('p', { class: 'err', role: 'alert' });
+    const now = passField('pwNow', 'Current password', 'current-password'), a = passField('pwNew', 'New password', 'new-password', `At least ${MIN_PASS} characters. A short sentence is easy to remember and hard to guess.`), b = passField('pwAgain', 'New password again', 'new-password');
+    const pGo = el('button', { class: 'btn white', type: 'submit', text: 'Change the password' });
+    const pass = el('form', { class: 'panel', id: 'passForm', novalidate: true }, el('h2', { text: 'Your password' }),
+      el('input', { type: 'text', autocomplete: 'username', value: me.username || me.email, hidden: true }), now.box, a.box, b.box,
+      el('p', { class: 'hint', text: 'Every other device is signed out when you change it. This one stays signed in.' }), pGo, pErr);
+    pass.addEventListener('submit', async (e) => {
+      e.preventDefault(); for (const f of [now, a, b]) f.hide();
+      pErr.textContent = !now.input.value ? 'Type your current password.' : badPair(a.input.value, b.input.value);
+      if (pErr.textContent) return;
+      await busy(pGo, async () => {
+        pGo.textContent = 'Changing…';
+        const { data, error } = await sb.auth.signInWithPassword({ email: me.email, password: now.input.value });
+        if (error) { pErr.textContent = /invalid/i.test(error.message) ? 'Your current password is not right.' : plain(error); return; }
+        session = data.session;
+        pErr.textContent = await savePassword(a.input.value);
+        if (!pErr.textContent) for (const f of [now, a, b]) f.input.value = '';
+      });
+    });
+    put(header('Account', `Signed in as ${me.email}.`), user, pass,
+      el('p', { class: 'aside narrow', text: `If you forget the password, press Forgot your password? on the sign-in page. The link to choose a new one goes to ${me.email}.` }));
   }
 
   // ── Updates to the Engine Room itself ────────────────────────────────────────────────────────────
@@ -895,9 +1043,22 @@
   // ── Start ──────────────────────────────────────────────────────────────────────────────────────
   startUpdates();
   (async () => {
-    view = ['reviews', 'system', 'activity'].find((v) => v === mem(tab, 'lx-engine-back')) || 'apps'; mem(tab, 'lx-engine-back', null);
+    view = ['reviews', 'system', 'activity', 'account'].find((v) => v === mem(tab, 'lx-engine-back')) || 'apps'; mem(tab, 'lx-engine-back', null);
     const { data } = await sb.auth.getSession();
     session = data.session;
+    if (LINK.token || LINK.bad) history.replaceState(null, '', location.pathname);
+    // The form for a new password opens only when Supabase accepted this very link: then the sign-in it made carries the
+    // link's own token. With a made-up link the library keeps the sign-in from before, which must not open the form.
+    const accepted = !!LINK.token && session?.access_token === LINK.token;
+    if (accepted) mem(browser, NEWPASS, String(Date.now()));
+    if (session && (accepted || (!LINK.token && !LINK.bad && Date.now() - Number(mem(browser, NEWPASS) || 0) < IDLE_MIN * 60000))) {
+      let owner = false, name = '';
+      try { owner = await rpc('lx_is_owner'); if (owner) name = (await rpc('lx_me')).username; } catch (e) { return signOut(plain(e)); }
+      return owner ? showGate(newPassForm(session.user.email, name)) : signOut(NOT_OWNER);
+    }
+    mem(browser, NEWPASS, null);
+    const fresh = session && stored() && Date.now() - stored() < IDLE_MIN * 60000;
+    if ((LINK.token || LINK.bad) && !fresh) return signOut('That link has expired or was already used. Press Forgot your password? for a new one.');
     if (!session) return showSignIn();
     const last = stored();
     if (!last || Date.now() - last > IDLE_MIN * 60000) return signOut(`Signed out after ${IDLE_MIN} minutes away.`);
