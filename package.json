@@ -5,7 +5,9 @@
   "description": "LetxCode Apps: installs, opens, updates and removes the apps built by LetxCode on Windows.",
   "scripts": {
     "tauri": "tauri",
-    "build": "tauri build"
+    "build": "tauri build",
+    "test:db": "bash supabase/tests/run.sh",
+    "test:probe": "node --test tests/probe.test.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"
