@@ -83,6 +83,7 @@ main{flex:1;overflow:auto;padding:4px 18px 18px}
 .btn:hover:not(:disabled){border-color:var(--ink-3);background:rgba(255,255,255,.03)}
 .btn.white{background:var(--ink);color:#0e1013;border-color:var(--ink)}
 .btn.white:hover:not(:disabled){background:#fff}
+.btn.white.update{background:var(--gold);border-color:var(--gold);color:#0e1013}.btn.white.update:hover:not(:disabled){background:#f0b733}
 .btn.ghost{text-transform:none;letter-spacing:0;font-family:J,sans-serif;font-size:13px}
 .btn.danger{color:var(--red);border-color:rgba(240,113,103,.45);text-transform:none;letter-spacing:0;font-family:J,sans-serif;font-size:13px}
 .btn.sm{min-height:30px;padding:4px 12px;font-size:11px}

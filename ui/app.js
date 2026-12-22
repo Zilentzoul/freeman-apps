@@ -42,11 +42,20 @@ async function act(card, fn, done) {
   if (busy) return; busy = true;
   card.querySelectorAll('button').forEach(b => b.disabled = true);
   const msg = card.querySelector('.msg'); msg.className = 'msg'; msg.textContent = 'Working…';
-  try { await fn(); msg.className = 'msg good'; msg.textContent = done; await reloadState(); }
-  catch (err) { msg.className = 'msg bad'; msg.textContent = String(err); }
+  // 1.5.0: the list is drawn again after the change, so the result is said on the new card (it used to vanish with
+  // the old one, and Open, Install and Update looked as if nothing had happened)
+  const say = (cls, text) => { const m = (cardOf(card.dataset.id) || card).querySelector('.msg'); if (m) { m.className = cls; m.textContent = text; } };
+  let did = false;
+  try { await fn(); did = true; say('msg good', done); await reloadState(); say('msg good', done); }
+  catch (err) { if (!did) say('msg bad', String(err)); }   // the list failing to redraw is not the action failing
   finally { busy = false; card.querySelectorAll('button').forEach(b => b.disabled = false); }
 }
-const openApp = (a, card, extra) => { markSeen(a); act(card, () => invoke('open_app', { id: a.id, name: a.name, url: a.open }), extra || `${a.name} is open in its own window.`); };
+const openApp = (a, card, extra, keepNew) => { if (!keepNew) markSeen(a); act(card, () => invoke('open_app', { id: a.id, name: a.name, url: a.open }), extra || `${a.name} is open in its own window.`); };
+// 1.5.0: Update. An installed app with a new version gets an Update button: its window closes, its old copies of
+// pages and files are cleared (the person stays signed in) and it opens again at the new version.
+const updateApp = (a, card) => { const v = info[a.id] && info[a.id].version;
+  act(card, async () => { await invoke('refresh_app', { id: a.id }); await invoke('open_app', { id: a.id, name: a.name, url: a.open }); markSeen(a); },
+    `${a.name} is updated${v ? ' to ' + v : ''} and open in its own window.`); };
 const install = (a, card) => act(card, () => invoke('install', { item: a, desktop: $('#desktop').checked }), `${a.name} is installed. Open it from here or from the Start menu.`);
 async function uninstall(a, card) {
   if (await confirmBox(`Uninstall ${a.name}?`, `This removes ${a.name}'s Start menu entry and desktop icon, and signs you out of it on this computer. Your school's data stays safe online.`, `Uninstall ${a.name}`))
@@ -76,14 +85,16 @@ function showNotes(a) {
   if (!i.notes.length) box.append(el('p', {}, 'No notes were published with this version.'));
   $('#n-kick').textContent = "WHAT'S NEW";
   $('#n-title').textContent = from && newer(i.version, from) ? `${a.name} ${from} → ${i.version}` : `${a.name} ${i.version}`;
-  const go = $('#n-go'); go.textContent = `Open ${a.name}`; go.classList.remove('hide');
-  go.onclick = () => { $('#news').close(); const card = cardOf(a.id); if (card) openApp(a, card); };
-  $('#news').showModal(); markSeen(a);
+  // 1.5.0: an installed app that is behind is updated from here; reading the notes no longer counts as having it
+  const up = !!installed[a.id] && isNew(a), go = $('#n-go'); go.textContent = up ? `Update ${a.name} to ${i.version}` : `Open ${a.name}`; go.classList.remove('hide');
+  go.onclick = () => { $('#news').close(); const card = cardOf(a.id); if (card) (up ? updateApp : openApp)(a, card); };
+  $('#news').showModal(); if (!installed[a.id]) markSeen(a);
 }
 
 /* The "…" menu of a card: the actions that do not need a button of their own. */
 function openMenu(a, btn, card) {
   const m = $('#menu'), isIn = !!installed[a.id], items = [];
+  if (isIn && isNew(a)) items.push([`Open ${a.name} without updating`, () => openApp(a, card, null, true)]);   // 1.5.0
   if (!isIn) items.push(['Try it without installing', () => openApp(a, card, `${a.name} is open. Install it to keep it in the Start menu.`)]);
   for (const l of a.links || []) items.push([l.label, () => act(card, () => invoke('open_app', { id: `${a.id}-${l.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name: `${a.name}: ${l.label}`, url: l.url }), `${l.label} is open in its own window.`)]);
   items.push([`Open ${a.name}'s website in your browser`, () => invoke('open_in_browser', { url: a.open })]);
@@ -113,7 +124,7 @@ function card(a) {
   const isIn = !!installed[a.id];
   const c = el('li', { class: 'card', colour: a.colour || '#3b4fd8', 'data-id': a.id });
   const primary = isIn
-    ? el('button', { class: 'btn white primary', type: 'button', 'aria-label': `Open ${a.name}`, onclick: () => openApp(a, c) }, 'Open')
+    ? el('button', { class: 'btn white primary', type: 'button', 'aria-label': `Open ${a.name}`, onclick: () => isNew(a) ? updateApp(a, c) : openApp(a, c) }, 'Open')
     : el('button', { class: 'btn white primary', type: 'button', 'aria-label': `Install ${a.name}`, onclick: () => install(a, c) }, 'Install');
   const more = el('button', { class: 'icon-btn more', type: 'button', 'aria-label': `More for ${a.name}`, title: 'More', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: e => { const m = $('#menu'); if (!m.classList.contains('hide') && m.dataset.for === a.id) closeMenu(); else openMenu(a, e.currentTarget, c); } }, svg(I.more));
   c.append(
@@ -141,6 +152,10 @@ function paintInfo(a, c = cardOf(a.id)) {
   v.replaceChildren();
   if (i) { if (nw) v.append(el('span', {}, `v${seen[a.id]} `), el('b', { class: 'up' }, `→ v${i.version}`)); else v.append(el('b', {}, `v${i.version}`)); }
   else v.textContent = 'Live web app';
+  // 1.5.0: installed and behind: the main button says Update (and does it); Open stays in the … menu
+  const pb = c.querySelector('.acts .primary');
+  if (pb && isIn) { pb.textContent = nw ? `Update to ${i.version}` : 'Open'; pb.classList.toggle('update', nw);
+    pb.setAttribute('aria-label', nw ? `Update ${a.name} to ${i.version} and open it` : `Open ${a.name}`); }
   chip.className = 'chip' + (nw ? ' new' : isIn ? ' on' : '');
   chip.textContent = nw ? `New version ${seen[a.id]} → ${i.version}` : isIn ? 'Installed' : 'Not installed';
   desc.replaceChildren();
