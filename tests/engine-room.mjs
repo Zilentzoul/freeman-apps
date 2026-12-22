@@ -27,7 +27,7 @@ const ok = (c, m, x = '') => { if (c) { pass++; console.log('  ✓', m); } else 
 function fakeDb() {
   const now = new Date().toISOString();
   const db = {
-    owner: 'owner@example.com',
+    owner: 'owner@example.com', password: 'right-password', username: '',
     apps: [
       { id: 'timemaster', name: 'TimeMaster', tagline: 'School timetables', colour: '#3b4fd8', icon_url: 'https://ffasante.netlify.app/assets/img/timemaster-icon.png', open_url: 'https://fka-tmaster.netlify.app', listed: true, removed_at: null, position: 10, version_source: 'file', version_url: 'https://fka-tmaster.netlify.app/assets/version.json', version: '2.11.2', checks: [{ at: now, ok: true, message: 'Up to date at 2.11.2' }], stars_avg: 4.3, stars_n: 3, pending: 1 },
       { id: 'voxpulse', name: 'VoxPulse', tagline: XSS, colour: '#0f766e', icon_url: 'https://ffasante.netlify.app/assets/img/voxpulse-icon.png', open_url: 'https://fka-voxpulse.netlify.app', listed: true, removed_at: null, position: 20, version_source: 'file', version_url: 'https://fka-voxpulse.netlify.app/assets/version.json', version: '1.21.4', checks: [{ at: now, ok: false, message: 'Couldn\u2019t reach the version file (404)' }], stars_avg: null, stars_n: 0, pending: 0 },
@@ -45,11 +45,25 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
     const json = (s, d) => route.fulfill({ status: s, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(d) });
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
     if (u.pathname === '/auth/v1/token') {
-      if (body.password !== 'right-password') return json(400, { error: 'invalid_grant', error_description: 'Invalid login credentials', msg: 'Invalid login credentials' });
+      if (body.password !== db.password || body.email !== db.owner) return json(400, { error: 'invalid_grant', error_description: 'Invalid login credentials', msg: 'Invalid login credentials' });
       const exp = Math.floor(Date.now() / 1000) + 3600;
       return json(200, { access_token: 'tok', token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'r',
         user: { id: '11111111-1111-4111-8111-111111111111', email: body.email, aud: 'authenticated', role: 'authenticated' } });
     }
+    const user = { id: '11111111-1111-4111-8111-111111111111', email: db.owner, aud: 'authenticated', role: 'authenticated' };
+    if (u.pathname === '/auth/v1/user' && req.method() === 'GET') return db.linkDead ? json(403, { code: 403, error_code: 'session_not_found', msg: 'Session not found' }) : json(200, user);
+    if (u.pathname === '/auth/v1/user') {
+      if (db.userDown) return route.abort();
+      if (body.password === db.password) return json(422, { code: 422, error_code: 'same_password', msg: 'New password should be different from the old password.' });
+      db.password = body.password; db.calls.push('password set'); return json(200, user);
+    }
+    if (u.pathname === '/auth/v1/recover') {
+      db.calls.push(`recover:${body.email}:${u.searchParams.get('redirect_to')}`);
+      if (db.recover === 'soon') return json(429, { code: 429, error_code: 'over_email_send_rate_limit', msg: 'For security purposes, you can only request this after 41 seconds.' });
+      if (db.recover === 'many') return json(429, { code: 429, error_code: 'over_email_send_rate_limit', msg: 'email rate limit exceeded' });
+      return json(200, {});
+    }
+    if (u.pathname === '/auth/v1/logout') db.calls.push('logout:' + u.searchParams.get('scope'));
     if (u.pathname === '/auth/v1/logout') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } });
     if (u.pathname === '/functions/v1/lx-probe') {
       db.calls.push('probe:' + body.url);
@@ -70,6 +84,7 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
     const fn = m[1]; db.calls.push(fn + ':' + JSON.stringify(body)); const now = new Date().toISOString();
     if (fn === 'lx_catalog') return json(200, { apps: db.apps.filter((a) => a.listed && !a.removed_at).map((a) => ({ id: a.id, name: a.name, tagline: a.tagline, colour: a.colour, icon_url: a.icon_url, version: a.version, last_ok_at: now })), removed: [], checked_at: now });
     if (fn === 'lx_is_owner') return json(200, owner);
+    if (fn === 'lx_sign_in_email') return json(200, db.paused ? { error: 'TOO_MANY' } : { email: db.username && body.p_username.trim().toLowerCase() === db.username.toLowerCase() && body.p_password === db.password ? db.owner : null });
     if (!owner) return json(400, { code: 'P0001', message: 'NOT_OWNER: Only LetxCode\u2019s owner can do that. Sign in again.' });
     switch (fn) {
       case 'lx_admin_apps': if (db.slowApps) await new Promise((r) => setTimeout(r, 900)); return json(200, db.apps.slice().sort((a, b) => a.position - b.position));
@@ -82,6 +97,9 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
       }
       case 'lx_copy_now': if (db.copyFails) return json(500, { message: 'down' }); return json(200, { id: 5, at: now, apps: 2, ratings: 3 });
       case 'lx_copy_data': db.savedCopy = true; return json(200, { what: 'LetxCode copy', version: '1.1.0', made_at: now, apps: db.apps, versions: [], ratings: [{ review: XSS + " It's great'::jsonb); drop table lx_apps; --" }], activity: [] });
+      case 'lx_me': return json(200, { email: db.owner, username: db.username });
+      case 'lx_set_username': if (/\s/.test(body.p_username.trim())) return json(400, { code: 'P0001', message: 'BAD_USERNAME: Use 3 to 32 letters, numbers, dots, dashes or underscores, without spaces.' }); db.username = body.p_username.trim(); return json(200, { username: db.username });
+      case 'lx_password_changed': return json(200, null);
       case 'lx_check_now': return json(200, null);
       case 'lx_order_apps': body.p_ids.forEach((id, i) => { db.apps.find((a) => a.id === id).position = (i + 1) * 10; }); return json(200, null);
       case 'lx_set_listed': { const a = db.apps.find((x) => x.id === body.p_app); a.listed = body.p_listed; if (body.p_listed) a.removed_at = null; return json(200, null); }
@@ -95,14 +113,15 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
           && (!body.p_stars || r.stars === body.p_stars) && (!q || (r.review + ' ' + r.name).toLowerCase().includes(q))));
       }
       case 'lx_moderate': for (const r of db.reviews) if (body.p_ids.includes(r.id)) r.status = body.p_action === 'publish' ? 'published' : 'hidden'; return json(200, body.p_ids.length);
-      case 'lx_system': return json(200, { version: '1.1.1', tables: 11, last_visit_at: iso(visit), last_copy_at: iso(copy), last_saved_at: db.savedCopy ? new Date().toISOString() : iso(saved), tables_without_rls: 0, api_grants: 0, checks_set_up: true, failing: 1, owners: 1,
+      case 'lx_system': return json(200, { version: '1.2.0', tables: 12, last_visit_at: iso(visit), last_copy_at: iso(copy), last_saved_at: db.savedCopy ? new Date().toISOString() : iso(saved), tables_without_rls: 0, api_grants: 0, checks_set_up: true, failing: 1, owners: 1,
         jobs: [{ name: 'lx-check', active: true, last_run: now, last_status: 'succeeded' }, { name: 'lx-collect', active: true, last_run: now, last_status: 'succeeded' }],
         last_check_at: now, last_ok_at: now, checked_at: now });
       case 'lx_activity_list': {
         const all = [{ at: now, who: 'owner@example.com', action: 'save_app', app_id: 'newapp', detail: { name: XSS } },
           { at: now, who: 'owner@example.com', action: 'moderate', app_id: 'timemaster', detail: { action: 'publish', count: 1 } },
-          { at: now, who: 'owner@example.com', action: 'check_now', app_id: 'voxpulse', detail: {} }];
-        const kinds = { apps: ['save_app', 'order_apps', 'set_listed', 'remove_app'], reviews: ['moderate'], checks: ['check_now'] };
+          { at: now, who: 'owner@example.com', action: 'check_now', app_id: 'voxpulse', detail: {} },
+          { at: now, who: 'owner@example.com', action: 'set_password', app_id: null, detail: {} }, { at: now, who: 'owner@example.com', action: 'set_username', app_id: null, detail: { removed: false } }];
+        const kinds = { apps: ['save_app', 'order_apps', 'set_listed', 'remove_app'], reviews: ['moderate'], checks: ['check_now'], signin: ['set_username', 'set_password'] };
         const q = (body.p_query || '').toLowerCase();
         return json(200, all.filter((r) => (!body.p_kind || body.p_kind === 'all' || kinds[body.p_kind].includes(r.action))
           && (!q || JSON.stringify(r).toLowerCase().includes(q))));
@@ -151,7 +170,7 @@ async function open(width = 1180, opts) {
   return { ctx, page, db, errs };
 }
 async function signIn(page, pw = 'right-password') {
-  await page.fill('#email', 'owner@example.com'); await page.fill('#password', pw);
+  await page.fill('#login', 'owner@example.com'); await page.fill('#password', pw);
   await page.click('form.signin button[type=submit]');
 }
 
@@ -370,7 +389,7 @@ console.log('Engine Room');
   await page.waitForSelector('.checks li');
   const sys = await page.textContent('.checks');
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-system.png', fullPage: true });
-  ok(/All 11 tables are locked/.test(sys) && /Every hour; last ran just now/.test(sys) && /1 app did not answer its last check/.test(sys) && /Visited just now/.test(sys), 'System check shows security, version checks, failing apps and keep-awake', sys);
+  ok(/All 12 tables are locked/.test(sys) && /Every hour; last ran just now/.test(sys) && /1 app did not answer its last check/.test(sys) && /Visited just now/.test(sys), 'System check shows security, version checks, failing apps and keep-awake', sys);
   await page.click('#nav button[data-view=activity]');
   await page.waitForSelector('.acts-list li');
   ok((await page.textContent('.acts-list')).includes('Saved ' + XSS) && !(await page.evaluate(() => window.__pwned)), 'Activity lists changes, as text');
@@ -730,7 +749,7 @@ for (const w of [320, 390, 1440]) { // the banner never hides what is under it o
 
   await page.click('#nav button[data-view=activity]');
   await page.waitForSelector('.acts-list li');
-  ok((await page.locator('.acts-list li').count()) === 3, 'Activity lists every change');
+  ok((await page.locator('.acts-list li').count()) === 5, 'Activity lists every change');
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-activity.png' });
   await page.selectOption('#actKind', 'reviews');
   await page.waitForFunction(() => document.querySelectorAll('.acts-list li').length === 1);
@@ -774,17 +793,90 @@ for (const w of [320, 390, 768, 1024, 1440, 1920]) { // the sign-in at every wid
   ok(await page.getAttribute('#password', 'type') === 'password', 'and Hide hides it again');
   ok(await page.getAttribute('#password', 'spellcheck') === 'false' && await page.getAttribute('#password', 'autocapitalize') === 'off', 'the password is never sent to a spell checker');
   await page.click('.reveal');
-  await page.fill('#email', 'owner@example.com');
+  await page.fill('#login', 'owner@example.com');
   await page.click('form.signin button[type=submit]');
   ok(await page.getAttribute('#password', 'type') === 'password' || !(await page.$('#password')), 'a shown password is hidden again before it is sent, so the browser never keeps it as plain text');
   ok(await page.evaluate(() => [...document.querySelectorAll('main h1, main h2')].map((h) => h.tagName).join(',').startsWith('H1')), 'the page\u2019s first heading is its h1');
   await ctx.close();
 }
+{ // a username, chosen on Account, signs in from then on
+  const { ctx, page, db, errs } = await open();
+  await signIn(page); await page.waitForSelector('.apps .app');
+  ok(await page.textContent('#who') === 'owner@example.com', 'with no username the top bar shows the email');
+  await page.click('#nav button[data-view=account]'); await page.waitForSelector('#username');
+  await page.fill('#username', 'felix letx'); await page.click('button:has-text("Save the username")');
+  await page.waitForFunction(() => /without spaces/.test(document.querySelector('#userForm .err').textContent));
+  ok(true, 'a username that cannot be used says what is allowed');
+  await page.fill('#username', 'Felix'); await page.click('button:has-text("Save the username")');
+  await page.waitForFunction(() => document.querySelector('#who').textContent === 'Felix');
+  ok(db.username === 'Felix' && /Felix/.test(await page.textContent('#toast')), 'a good one is saved, and shown in the top bar at once');
+  await page.click('#signout'); await page.waitForSelector('form.signin');
+  ok(/Username or email/.test(await page.textContent('form.signin')) && await page.getAttribute('#login', 'type') === 'text' && await page.getAttribute('#login', 'autocomplete') === 'username', 'the sign-in asks for a username or email');
+  const say = async (login, pw) => { await page.fill('#login', login); await page.fill('#password', pw); await page.click('form.signin button[type=submit]'); await page.waitForFunction(() => { const b = document.querySelector('form.signin button[type=submit]'); return !b || (!b.disabled && document.querySelector('form.signin .err').textContent); }); return page.textContent('form.signin .err'); };
+  const a = await say('felix', 'wrong'), b = await say('nobody', 'wrong'), c = await say('owner@example.com', 'wrong');
+  ok(/do not match/.test(a) && a === b && b === c, 'a wrong password, an unknown username and a wrong email all get the same words', [a, b, c].join(' / '));
+  db.paused = true; ok(/15 minutes/.test(await say('felix', 'right-password')) && /email/.test(await page.textContent('form.signin .err')), 'too many wrong tries says how long to wait, and that the email still works'); db.paused = false;
+  await page.fill('#login', ' FELIX '); await page.fill('#password', 'right-password'); await page.click('form.signin button[type=submit]');
+  await page.waitForSelector('.apps .app'); ok(await page.textContent('#who') !== '', 'the username signs in, whatever the capitals');
+  await page.click('#nav button[data-view=activity]'); await page.waitForSelector('.acts-list li'); await page.selectOption('#actKind', 'signin');
+  await page.waitForFunction(() => document.querySelectorAll('.acts-list li').length === 2);
+  ok(/Changed the password/.test(await page.textContent('.acts-list')) && /Changed the username/.test(await page.textContent('.acts-list')), 'Activity shows both, under Sign-in');
+  ok(!errs.length, 'nothing in the console', errs.join(' | ')); await ctx.close();
+}
+{ // changing the password on Account
+  const { ctx, page, db } = await open();
+  await signIn(page); await page.waitForSelector('.apps .app'); await page.click('#nav button[data-view=account]'); await page.waitForSelector('#pwNow');
+  const go = async (a, b, c) => { await page.fill('#pwNow', a); await page.fill('#pwNew', b); await page.fill('#pwAgain', c); await page.click('button:has-text("Change the password")'); await page.waitForFunction(() => !document.querySelector('#passForm button[type=submit]').disabled && (document.querySelector('#passForm .err').textContent || !document.querySelector('#pwNow').value)); return page.textContent('#passForm .err'); };
+  ok(/10 characters/.test(await go('right-password', 'short', 'short')), 'a short new password is refused'); ok(/not the same/.test(await go('right-password', 'a-new-password-1', 'a-new-password-2')), 'so are two that differ');
+  ok(/current password is not right/.test(await go('wrong', 'a-new-password-1', 'a-new-password-1')) && db.password === 'right-password', 'the current password is checked first, and nothing changes when it is wrong');
+  ok(/have now/.test(await go('right-password', 'right-password', 'right-password')), 'the same password again is refused in plain words');
+  ok(await go('right-password', 'a-new-password-1', 'a-new-password-1') === '' && db.password === 'a-new-password-1', 'a good one is saved');
+  ok(db.calls.includes('logout:others') && db.calls.some((c) => c.startsWith('lx_password_changed')), 'every other sign-in is ended, and Activity is told');
+  ok(!db.calls.some((c) => /lx_(?!sign_in)/.test(c) && /a-new-password|right-password/.test(c)), 'no password is ever sent to the database\u2019s own functions');
+  ok(await page.inputValue('#pwNew') === '' && await page.isVisible('#nav'), 'the boxes are emptied and you stay signed in'); await ctx.close();
+}
+const LINK = '#access_token=tok&expires_in=3600&refresh_token=r&token_type=bearer&type=recovery';
+{ // a forgotten password: asking for the link
+  const { ctx, page, db } = await open();
+  await page.fill('#login', 'owner@example.com'); await page.click('button:has-text("Forgot your password?")'); await page.waitForSelector('#resetEmail');
+  ok(await page.inputValue('#resetEmail') === 'owner@example.com', 'Forgot your password? carries over an email already typed');
+  await page.fill('#resetEmail', 'felix'); await page.click('button:has-text("Send the link")');
+  ok(/email address, not the username/.test(await page.textContent('form.signin .err')) && !db.calls.some((c) => c.startsWith('recover')), 'a username there is explained, and nothing is sent');
+  await page.fill('#resetEmail', ' Owner@Example.com '); await page.click('button:has-text("Send the link")'); await page.waitForFunction(() => /on its way/.test(document.querySelector('form.signin').textContent));
+  ok(db.calls.includes(`recover:owner@example.com:${BASE}`), 'the link is asked for, to come back to this Engine Room', db.calls.join());
+  ok(/If that is the owner/.test(await page.textContent('form.signin')), 'the answer does not say whether the email is right');
+  db.recover = 'soon'; await page.click('form.signin button[type=submit]'); await page.waitForFunction(() => /41 seconds/.test(document.querySelector('form.signin .err').textContent)); ok(true, 'asking again too soon says how long to wait');
+  db.recover = 'many'; await page.click('form.signin button[type=submit]'); await page.waitForFunction(() => /an hour/.test(document.querySelector('form.signin .err').textContent)); ok(true, 'and so does asking too often');
+  await page.click('button:has-text("Back to sign in")'); ok(await page.isVisible('#login') && await page.isVisible('#password'), 'Back to sign in goes back'); await ctx.close();
+}
+{ // a forgotten password: arriving from the email, on a browser never used before
+  const { ctx, page, db, errs } = await open();
+  await page.goto('about:blank'); await page.goto(BASE + LINK); await page.waitForSelector('#rPass');
+  ok(!/access_token/.test(page.url()), 'the link\u2019s secret part is taken out of the address bar'); ok(await page.isHidden('#nav') && !db.calls.some((c) => c.startsWith('lx_admin_apps')), 'the link opens only the new password form, not the Engine Room');
+  await page.reload(); await page.waitForSelector('#rPass'); ok(true, 'reloading the page keeps the form');
+  await page.fill('#rPass', 'brand-new-words'); await page.fill('#rAgain', 'other-new-words'); await page.click('button:has-text("Save the new password")'); ok(/not the same/.test(await page.textContent('form.signin .err')), 'two that differ are refused');
+  db.userDown = true; await page.fill('#rAgain', 'brand-new-words'); await page.click('button:has-text("Save the new password")'); await page.waitForFunction(() => /could not be reached/.test(document.querySelector('form.signin .err').textContent)); ok(await page.inputValue('#rPass') === 'brand-new-words', 'a dropped connection says so and keeps what was typed'); db.userDown = false;
+  await page.click('button:has-text("Save the new password")'); await page.waitForSelector('.apps .app');
+  ok(db.password === 'brand-new-words' && db.calls.includes('logout:others'), 'the new password is saved, every other sign-in ends, and the Engine Room opens');
+  await page.reload(); await page.waitForSelector('.apps .app'); ok(true, 'and it is an ordinary sign-in from then on'); ok(!errs.length, 'nothing in the console', errs.join(' | ')); await ctx.close();
+}
+{ // links that do not work, and leaving halfway
+  let o = await open(); await o.page.goto('about:blank'); await o.page.goto(BASE + '#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired&sb='); await o.page.waitForSelector('form.signin');
+  ok(/expired or was already used/.test(await o.page.textContent('form.signin .err')) && await o.page.isVisible('button:has-text("Forgot your password?")') && !/error=/.test(o.page.url()), 'an old link says so, with the way to a new one'); await o.ctx.close();
+  o = await open(1180, { owner: false }); await o.page.goto('about:blank'); await o.page.goto(BASE + LINK); await o.page.waitForFunction(() => /not LetxCode/.test(document.querySelector('form.signin .err')?.textContent || '')); ok(!(await o.page.$('#rPass')), 'a link for somebody who is not the owner is signed out'); await o.ctx.close();
+  o = await open(); await o.page.goto('about:blank'); await o.page.goto(BASE + LINK); await o.page.waitForSelector('#rPass'); await o.page.click('button:has-text("Cancel and sign out")'); await o.page.waitForSelector('#login'); await o.page.reload(); await o.page.waitForSelector('#login'); ok(o.db.password === 'right-password', 'Cancel signs out and changes nothing'); await o.ctx.close();
+}
+for (const w of [320, 390, 768, 1280, 1920]) { // the three sign-in forms fit every width
+  const { ctx, page } = await open(w); const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 && [...document.querySelectorAll('form.signin button, form.signin input:not([hidden])')].every((e) => e.getBoundingClientRect().height >= 24));
+  const shot = async (n) => { if (process.env.SHOTS && (w === 390 || w === 1280)) await page.screenshot({ path: `${process.env.SHOTS}/${n}-${w}.png` }); };
+  const one = await fits(); await shot('signin'); await page.click('button:has-text("Forgot your password?")'); const two = await fits(); await shot('forgot');
+  await page.goto('about:blank'); await page.goto(BASE + LINK); await page.waitForSelector('#rPass'); const three = await fits(); await shot('newpass'); ok(one && two && three, `${w}px: sign in, forgot and new password all fit`); await ctx.close();
+}
 for (const w of [320, 390, 768, 1280, 1920]) { // every width: nothing past the edge, nothing too small to tap
   const { ctx, page } = await open(w);
   await signIn(page);
   await page.waitForSelector('.apps .app');
-  for (const v of ['apps', 'reviews', 'system', 'activity', 'choose', 'ask', 'check']) {
+  for (const v of ['apps', 'reviews', 'system', 'activity', 'account', 'choose', 'ask', 'check']) {
     if (v === 'choose') { await page.click('#nav button[data-view=apps]'); await page.click('text=Add an app'); await page.waitForSelector('.projects li'); }
     else if (v === 'ask') { await page.click('button[aria-label="Choose offline-app"]'); await page.waitForSelector('#appLink'); }
     else if (v === 'check') { await page.click('text=Choose another project'); await page.click('button[aria-label="Choose noversion"]'); await page.waitForSelector('.preview'); await page.evaluate(() => document.querySelectorAll('main details').forEach((d) => { d.open = true; })); }
@@ -792,6 +884,7 @@ for (const w of [320, 390, 768, 1280, 1920]) { // every width: nothing past the 
     await page.waitForSelector('main h1');
     await page.waitForTimeout(150);
     if (process.env.SHOTS && (w === 390 || w === 1920) && v === 'apps') await page.screenshot({ path: `${process.env.SHOTS}/er-apps-${w}.png`, fullPage: true });
+    if (process.env.SHOTS && (w === 390 || w === 1280) && v === 'account') await page.screenshot({ path: `${process.env.SHOTS}/account-${w}.png`, fullPage: true });
     if (process.env.SHOTS && w === 390 && v === 'apps') await page.screenshot({ path: process.env.SHOTS + '/er-phone.png', fullPage: true });
     const r = await page.evaluate(() => {
       const W = document.documentElement.clientWidth; const out = []; const small = [];
@@ -805,6 +898,7 @@ for (const w of [320, 390, 768, 1280, 1920]) { // every width: nothing past the 
     });
     const txt = await page.evaluate(() => document.querySelector('main').innerText);
     ok(!/\bnull\b|\bundefined\b|NaN|\[object/.test(txt), `${w}px ${v}: no stray null, undefined or NaN on screen`);
+    if (v === 'apps') ok(await page.evaluate(() => { const n = document.querySelector('#nav'); return n.scrollWidth <= n.clientWidth + 1; }), `${w}px: every section\u2019s button is on screen at once`);
     ok(!r.scroll && !r.out.length && !r.small.length, `${w}px ${v}: nothing past the edge, no tap target under 24 px`, JSON.stringify(r));
   }
   await ctx.close();

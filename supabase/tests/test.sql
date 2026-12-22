@@ -32,15 +32,15 @@ grant execute on function t_ok(boolean,text), t_err(text,text,text), t_as(text,t
 \echo '── 1: tables are closed, helpers clean'
 select t_ok(not has_table_privilege(r, 'public.' || t, 'select') and not has_table_privilege(r, 'public.' || t, 'insert'),
             r || ' has no rights on ' || t)
-  from unnest(array['lx_apps','lx_versions','lx_checks','lx_ratings','lx_rate_log','lx_owners','lx_activity','lx_pending','lx_secret']) t,
+  from unnest(array['lx_apps','lx_versions','lx_checks','lx_ratings','lx_rate_log','lx_owners','lx_activity','lx_pending','lx_secret','lx_copies','lx_awake','lx_signin_tries']) t,
        unnest(array['anon','authenticated']) r;
-select t_ok((select bool_and(relrowsecurity) and count(*) = 11 from pg_class
-             where relnamespace = 'public'::regnamespace and relkind = 'r' and relname like 'lx\_%'), 'row security is on for all 11 tables');
+select t_ok((select bool_and(relrowsecurity) and count(*) = 12 from pg_class
+             where relnamespace = 'public'::regnamespace and relkind = 'r' and relname like 'lx\_%'), 'row security is on for all 12 tables');
 select t_ok(public.lx_clean(E'a\u202eb\u0007c', 10) = 'abc', 'cleaning strips direction marks and control characters');
 select t_ok(public.lx_clean('  abcdef  ', 3) = 'abc', 'and trims and cuts to length');
 select t_ok(public.lx_is_version('2.11.0') and public.lx_is_version('1') and not public.lx_is_version('latest') and not public.lx_is_version('1.2.3.4.5'), 'versions are dotted numbers');
 select t_ok(not public.lx_https('http://x.y') and public.lx_https('https://x.y/a') and not public.lx_https('https://') and not public.lx_https(null), 'only https addresses');
-select t_ok(public.lx_version() = '1.1.2', 'the database reports 1.1.2');
+select t_ok(public.lx_version() = '1.2.0', 'the database reports 1.2.0');
 
 \echo '── 2: the public catalog'
 reset role;
@@ -266,7 +266,7 @@ select t_ok((select string_agg(r->>'name', ',') from jsonb_array_elements(lx_rev
 select t_ok((select string_agg(r->>'name', ',') from jsonb_array_elements(lx_reviews_admin('published', 0, null, null, '100%')) r) = 'Ama' and lx_reviews_admin('published', 0, null, null, '1_0') = '[]'::jsonb, 'with % and _ taken as plain text');
 select t_ok(lx_reviews_admin('published', 0, null, null, 'no review says this') = '[]'::jsonb, 'and searched by words');
 select t_err($$select lx_reviews_admin('published', 0, null, 9)$$, 'BAD_INPUT', 'stars outside 1 to 5 are refused');
-select t_ok((lx_system()->>'version') = lx_version() and (lx_system()->>'tables')::int = 11 and (lx_system()->>'tables_without_rls')::int = 0 and (lx_system()->>'api_grants')::int = 0, 'the System check counts 11 tables, none without row security, no rights for the public');
+select t_ok((lx_system()->>'version') = lx_version() and (lx_system()->>'tables')::int = 12 and (lx_system()->>'tables_without_rls')::int = 0 and (lx_system()->>'api_grants')::int = 0, 'the System check counts 11 tables, none without row security, no rights for the public');
 reset role;
 grant select on lx_versions to anon;
 select t_as('authenticated', null, 'felix@example.com');
@@ -388,4 +388,87 @@ select t_ok(jsonb_array_length(lx_reviews_admin('stars')) = 3 and jsonb_array_le
 select t_ok(lx_moderate((select array_agg(x::bigint) from t_st, jsonb_array_elements_text(r->'ids') x where (r->>'n')::int = 12), 'hide') = 12, 'one press stops counting all of them');
 select t_as('anon');
 select t_ok((select (a->>'stars_avg')::numeric = 5.0 and (a->>'stars_n')::int = 1 from jsonb_array_elements(lx_catalog()->'apps') a where a->>'id' = 'voxpulse'), 'and the score is the honest one again');
+reset role;
+
+\echo '── signing in with a username (1.2.0)'
+reset role;
+update auth.users set encrypted_password = extensions.crypt('right-password', extensions.gen_salt('bf', 6)) where email = 'felix@example.com';
+insert into auth.users (email, email_confirmed_at, encrypted_password) values ('stranger@example.com', now(), extensions.crypt('right-password', extensions.gen_salt('bf', 6))) on conflict do nothing;
+select t_as('anon', '41.66.200.9');
+select t_err($$select lx_me()$$, 'permission denied', 'the public cannot read who the owner is');
+select t_err($$select lx_set_username('felix')$$, 'permission denied', 'or choose a username');
+select t_err($$select lx_password_changed()$$, 'permission denied', 'or write a password change down');
+select t_as('authenticated', null, 'stranger@example.com');
+select t_err($$select lx_me()$$, 'NOT_OWNER', 'a stranger who is signed in cannot read it');
+select t_err($$select lx_set_username('felix')$$, 'NOT_OWNER', 'or choose one');
+select t_err($$select lx_password_changed()$$, 'NOT_OWNER', 'or write a password change down');
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok(lx_me() = '{"email":"felix@example.com","username":""}'::jsonb, 'the owner starts with no username');
+select t_err($$select lx_set_username('fe')$$, 'BAD_USERNAME', 'too short is refused');
+select t_err($$select lx_set_username('felix asante')$$, 'BAD_USERNAME', 'a space is refused');
+select t_err($$select lx_set_username('felix@example.com')$$, 'BAD_USERNAME', 'an email is not a username');
+select t_err($$select lx_set_username('<b>felix')$$, 'BAD_USERNAME', 'nor is HTML');
+select t_ok(lx_set_username('  Felix.LetxCode ')->>'username' = 'Felix.LetxCode', 'a good one is kept as typed, without the spaces round it');
+select t_ok(lx_me()->>'username' = 'Felix.LetxCode', 'and read back');
+reset role;
+insert into lx_owners (email) values ('second@example.com');
+insert into auth.users (email, email_confirmed_at, encrypted_password) values ('second@example.com', now(), extensions.crypt('another-password', extensions.gen_salt('bf', 6)));
+select t_as('authenticated', null, 'second@example.com');
+select t_err($$select lx_set_username('FELIX.letxcode')$$, 'TAKEN', 'another owner cannot take it, whatever the capitals');
+reset role;
+
+select t_as('anon', '41.66.200.9');
+select t_ok(lx_sign_in_email('felix.letxcode', 'right-password') = '{"email":"felix@example.com"}'::jsonb, 'the right username and password give the email to sign in with');
+select t_ok(lx_sign_in_email(' FELIX.LETXCODE ', 'right-password')->>'email' = 'felix@example.com', 'capitals and spaces round it do not matter');
+create temp table t_no as select lx_sign_in_email('felix.letxcode', 'wrong') a, lx_sign_in_email('nobody', 'wrong') b, lx_sign_in_email('felix.letxcode', null) c, lx_sign_in_email(null, null) d;
+select t_ok((select a = b and b = c and c = d and a::text !~ '@' from t_no), 'a wrong password and an unknown username get the same answer, with no email in it');
+select t_ok(lx_sign_in_email('second@example.com', 'another-password')->>'email' is null, 'an email is not looked up here');
+select t_ok(lx_sign_in_email('felix.letxcode%', 'right-password')->>'email' is null, 'and nothing is matched as a pattern');
+reset role;
+update auth.users set email_confirmed_at = null where email = 'felix@example.com';
+select t_as('anon', '41.66.200.10'); select t_ok(lx_sign_in_email('felix.letxcode', 'right-password')->>'email' is null, 'an email that was never confirmed opens nothing'); reset role;
+update auth.users set email_confirmed_at = now() where email = 'felix@example.com';
+
+delete from lx_signin_tries;
+select t_as('anon', '41.66.200.9');
+select lx_sign_in_email('felix.letxcode', 'guess ' || g) from generate_series(1, 10) g \g /dev/null
+select t_ok(lx_sign_in_email('felix.letxcode', 'right-password') = '{"error":"TOO_MANY"}'::jsonb, 'ten wrong tries pause that connection, even for the right password');
+select t_ok(lx_sign_in_email('nobody', 'x') = '{"error":"TOO_MANY"}'::jsonb, 'for every username, so trying many names gains nothing');
+select t_as('anon', '154.160.1.7');
+select t_ok(lx_sign_in_email('felix.letxcode', 'right-password')->>'email' = 'felix@example.com', 'the owner on another connection still gets in');
+reset role;
+select t_ok((select count(*) = 10 from lx_signin_tries), 'a good sign-in leaves the other connection''s tries counted, and none of its own');
+select t_ok((select bool_and(name_hash !~* 'felix' and ip_hash !~ '41\.66') from lx_signin_tries), 'what was typed and where from are kept only as fingerprints');
+insert into lx_signin_tries (name_hash, ip_hash) select lx_hash('signin:felix.letxcode'), 'c' || g from generate_series(1, 50) g;
+select t_as('anon', '154.160.1.7'); select t_ok(lx_sign_in_email('felix.letxcode', 'right-password')->>'error' = 'TOO_MANY', 'fifty wrong tries from many connections pause the username'); reset role;
+update lx_signin_tries set at = now() - interval '16 minutes';
+select t_as('anon', '41.66.200.9'); select t_ok(lx_sign_in_email('felix.letxcode', 'right-password')->>'email' = 'felix@example.com', 'after 15 minutes it opens again'); reset role;
+update lx_signin_tries set at = now() - interval '2 days';
+select t_as('anon', '41.66.200.9'); select lx_sign_in_email('nobody', 'x') \g /dev/null
+reset role;
+select t_ok((select count(*) = 1 from lx_signin_tries), 'old tries are cleared away');
+select t_as('anon'); select t_err($$select * from lx_signin_tries$$, 'permission denied', 'nobody outside can read the tries'); reset role;
+
+select t_as('authenticated', null, 'felix@example.com');
+select lx_password_changed();
+select t_ok((select count(*) = 1 from jsonb_array_elements(lx_activity_list(0, null, 'signin')) a where a->>'action' = 'set_password'), 'a new password is written in Activity');
+select t_ok((select count(*) = 1 from jsonb_array_elements(lx_activity_list(0, 'username', 'signin')) a where a->>'action' = 'set_username'), 'so is a new username, and the words on screen find it');
+select t_ok(jsonb_array_length(lx_activity_list(0, null, 'apps')) = (select count(*) from jsonb_array_elements(lx_activity_list(0, null, 'apps')) a where a->>'action' in ('save_app', 'order_apps', 'set_listed', 'remove_app')), 'and neither is listed under Apps');
+select lx_set_username('') \g /dev/null
+select t_ok(lx_me()->>'username' = '', 'an empty username goes back to the email only');
+reset role;
+select t_as('anon', '41.66.200.11'); select t_ok(lx_sign_in_email('felix.letxcode', 'right-password')->>'email' is null and lx_sign_in_email('', 'right-password')->>'email' is null, 'and the old one stops working at once'); reset role;
+delete from lx_owners where email = 'second@example.com';
+
+\echo '── a sign-in that was signed out stops at once (1.2.0)'
+insert into auth.sessions (id, user_id) select '33333333-3333-4333-8333-333333333333', id from auth.users where email = 'felix@example.com';
+insert into auth.sessions (id, user_id) select '44444444-4444-4444-8444-444444444444', id from auth.users where email = 'someone@example.com';
+select t_as('authenticated', null, 'felix@example.com');
+select set_config('request.jwt.claims', (current_setting('request.jwt.claims')::jsonb || '{"session_id":"33333333-3333-4333-8333-333333333333"}')::text, false) \g /dev/null
+select t_ok(lx_is_owner(), 'the owner''s own open session is the owner');
+reset role; delete from auth.sessions where id = '33333333-3333-4333-8333-333333333333'; set role authenticated;
+select t_ok(not lx_is_owner(), 'once it is signed out elsewhere its token opens nothing, though the token itself has not run out');
+select t_err($$select lx_admin_apps()$$, 'NOT_OWNER', 'and no owner''s action works with it');
+select set_config('request.jwt.claims', (current_setting('request.jwt.claims')::jsonb || '{"session_id":"44444444-4444-4444-8444-444444444444"}')::text, false) \g /dev/null
+select t_ok(not lx_is_owner(), 'nor does somebody else''s session');
 reset role;

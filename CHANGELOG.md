@@ -1,5 +1,11 @@
 # Changelog
 
+## Engine Room 1.4.0 and database 1.2.0 - 2026-12-22
+- **Sign in with a username or your email.** Choose the username on the new **Account** page. A wrong password and an unknown username get the same answer, and ten wrong tries pause that connection for 15 minutes.
+- **Forgot your password?** on the sign-in page emails a link to choose a new one. It works once, for one hour, and opens only that form.
+- **Change your password** on the Account page; the current one is asked for first. Every other device is signed out at once: a sign-in ended elsewhere used to keep working for up to an hour.
+- Activity shows username and password changes under **Sign-in**, never what they are.
+
 ## [1.8.0] - 2026-12-22
 - **QR codes, from this computer to a phone.** Each app's menu has **Get it on a phone**, and **On a phone** at the bottom opens them all: point a phone's camera at the code and tap the link.
 - The LetxCode Apps page shows a code on computers, in the steps for a phone, and under each app, with **Save picture** (large, with the app's name, ready to print) and **Copy link**. A phone can show a code too, for someone beside you. The codes are made on the device and work without a connection.

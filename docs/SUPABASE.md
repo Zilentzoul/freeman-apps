@@ -7,7 +7,7 @@ The app list, versions, ratings and reviews, and the Engine Room's owner actions
 | Project | **LetxCode**, ref `vzxizzehiqqtnurjqzoj`, organisation FKA (ffgenschool account), West EU (Ireland), free plan |
 | Address | https://vzxizzehiqqtnurjqzoj.supabase.co |
 | Public key | `sb_publishable_SCdMt23EPCTyw6e_gjQIVQ_VWuiPhIP`: the only key a launcher or web page ever carries |
-| Version | `lx_version()` = 1.1.0 (weekly copies made by the database itself) |
+| Version | `lx_version()` = 1.2.0 |
 | Files | `supabase/schema.sql` (the source), `supabase/migrations/` (what was applied live), `supabase/functions/lx-probe/` |
 
 ## What is in it
@@ -57,9 +57,15 @@ Steps 1 to 3 were done on 22 December 2026: sign-ups are off, the owner is **ffg
 - **Save a copy to this computer** (System check) makes a fresh copy and downloads it. This is what protects against losing the whole project, so the System check asks for a new one after 45 days. The file holds reviews and names people typed: keep it private.
 - **To put a copy back:** in the SQL editor run `select lx_restore('<the file's text>'::jsonb);`. It adds what is missing and never changes what is there. Written reviews come back under Waiting, so one deleted since is never published again by itself. On a new project, run `supabase/schema.sql` first. Devices are remembered by a key kept only in the old project, so on a new one a person could rate an app again.
 
+## Signing in (1.2.0)
+
+- **Username:** `lx_owners.username`, chosen on the Account page. `lx_sign_in_email(username, password)` is open to the public and gives the email back only when the password is right too; otherwise it always answers the same. 10 wrong tries in 15 minutes pause that connection and 50 pause that username (`lx_signin_tries`, fingerprints only, kept a day). The email still signs in.
+- **Forgotten password:** Supabase emails the link. Authentication, URL Configuration must have the Site URL `https://letxcode-apps.netlify.app/engine/` and the Redirect URLs `https://letxcode-apps.netlify.app/engine/**` and `https://letxcode-apps.pages.dev/engine/**` (set on 22 December 2026). Supabase's own email service sends only to members of the organisation, a few an hour: enough for the owner, who is one. An owner outside the organisation would need an email service set up there.
+- **Signed out means signed out:** `lx_is_owner()` also checks that the token's session still exists.
+
 ## The Engine Room (part 2, 22 December 2026)
 
-`engine/` is published at `/engine/` on the LetxCode Apps sites (`node scripts/build-web.mjs` builds `dist/`, with the security headers in `dist/_headers`). Sign in with the owner's email and password.
+`engine/` is published at `/engine/` on the LetxCode Apps sites (`node scripts/build-web.mjs` builds `dist/`, with the security headers in `dist/_headers`). Sign in with the owner's username or email, and password (see Signing in below).
 
 - **Apps:** every app with its version, its last check, its stars and its waiting reviews. From here you can change the order, Hide, Remove (each confirmation names the app and says installed copies stay), Edit, and Check now.
 - **Add an app:** choose a public GitHub project (read without any key). Its address comes from the project itself, or from where Netlify or Cloudflare says it was put; `lx-probe` reads the rest. Check the card and press one button. If no address is found, one question asks for it. **Use a link instead** covers private projects.
