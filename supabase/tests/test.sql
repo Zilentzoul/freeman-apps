@@ -19,26 +19,28 @@ begin
   raise exception 'FAIL: % — expected "%" but it succeeded', msg, p_like;
 end $$;
 -- Act as a role, from an IP, with an email in the token (claims are what Supabase puts in request.jwt.claims).
-create function t_as(p_role text, p_ip text default null, p_email text default null) returns void language plpgsql as $$
+create function t_as(p_role text, p_ip text default null, p_email text default null, p_sub uuid default null, p_headers jsonb default null) returns void language plpgsql as $$
 begin
-  perform set_config('request.jwt.claims', json_build_object('role', p_role, 'email', p_email)::text, false);
-  perform set_config('request.headers', case when p_ip is null then '' else json_build_object('x-forwarded-for', p_ip)::text end, false);
+  execute 'reset role';
+  perform set_config('request.jwt.claims', json_build_object('role', p_role, 'email', p_email,
+    'sub', coalesce(p_sub, (select id from auth.users where lower(email) = lower(p_email) limit 1)))::text, false);
+  perform set_config('request.headers', coalesce(p_headers::text, case when p_ip is null then '' else json_build_object('x-forwarded-for', p_ip)::text end), false);
   execute format('set role %I', case when p_role in ('anon','authenticated','service_role') then p_role else 'postgres' end);
 end $$;
-grant execute on function t_ok(boolean,text), t_err(text,text,text), t_as(text,text,text) to anon, authenticated, service_role;
+grant execute on function t_ok(boolean,text), t_err(text,text,text), t_as(text,text,text,uuid,jsonb) to anon, authenticated, service_role;
 
 \echo '── 1: tables are closed, helpers clean'
 select t_ok(not has_table_privilege(r, 'public.' || t, 'select') and not has_table_privilege(r, 'public.' || t, 'insert'),
             r || ' has no rights on ' || t)
-  from unnest(array['lx_apps','lx_versions','lx_checks','lx_ratings','lx_rate_log','lx_owners','lx_activity','lx_pending']) t,
+  from unnest(array['lx_apps','lx_versions','lx_checks','lx_ratings','lx_rate_log','lx_owners','lx_activity','lx_pending','lx_secret']) t,
        unnest(array['anon','authenticated']) r;
-select t_ok((select bool_and(relrowsecurity) and count(*) = 8 from pg_class
-             where relnamespace = 'public'::regnamespace and relkind = 'r' and relname like 'lx\_%'), 'row security is on for all 8 tables');
+select t_ok((select bool_and(relrowsecurity) and count(*) = 9 from pg_class
+             where relnamespace = 'public'::regnamespace and relkind = 'r' and relname like 'lx\_%'), 'row security is on for all 9 tables');
 select t_ok(public.lx_clean(E'a\u202eb\u0007c', 10) = 'abc', 'cleaning strips direction marks and control characters');
 select t_ok(public.lx_clean('  abcdef  ', 3) = 'abc', 'and trims and cuts to length');
 select t_ok(public.lx_is_version('2.11.0') and public.lx_is_version('1') and not public.lx_is_version('latest') and not public.lx_is_version('1.2.3.4.5'), 'versions are dotted numbers');
 select t_ok(not public.lx_https('http://x.y') and public.lx_https('https://x.y/a') and not public.lx_https('https://') and not public.lx_https(null), 'only https addresses');
-select t_ok(public.lx_version() = '1.0.0', 'the database reports 1.0.0');
+select t_ok(public.lx_version() = '1.0.1', 'the database reports 1.0.1');
 
 \echo '── 2: the public catalog'
 reset role;
@@ -91,10 +93,10 @@ select t_ok((lx_rate('voxpulse', '11111111-1111-4111-8111-111111111111', 4, 'Gre
 select t_err($$select lx_rate('voxpulse', '11111111-1111-4111-8111-111111111111', 3)$$, 'TOO_MANY', 'a fourth change in a day from one device is refused');
 select t_ok((lx_rate('timemaster', gen_random_uuid(), 5, '', '')->>'review_status') = 'none', 'stars with no review have nothing waiting');
 reset role;
-insert into lx_rate_log (ip_hash, at) select encode(extensions.digest('41.66.9.9' || 'lx', 'sha256'), 'hex'), now() from generate_series(1, 20);
+insert into lx_rate_log (ip_hash, at) select lx_hash('41.66.9.9'), now() from generate_series(1, 20);
 insert into lx_rate_log (ip_hash, at) values ('old', now() - interval '2 days');
-select t_as('anon', '41.66.9.9, 10.0.0.1');
-select t_err($$select lx_rate('timemaster', gen_random_uuid(), 4)$$, 'TOO_MANY', 'the 21st rating within an hour from one address is refused (first address in the forwarded list)');
+select t_as('anon', '10.0.0.1, 41.66.9.9');
+select t_err($$select lx_rate('timemaster', gen_random_uuid(), 4)$$, 'TOO_MANY', 'the 21st rating within an hour from one address is refused (the address the gateway added last)');
 select t_as('anon', '41.66.9.10');
 select t_ok((lx_rate('timemaster', gen_random_uuid(), 4)->>'stars_n')::int > 0, 'another address can still rate');
 reset role;
@@ -193,3 +195,41 @@ select t_ok((select message = 'Couldn''t reach GitHub (403)' from lx_checks wher
 select count(*) from (select lx_ingest('voxpulse', 500, '', 'github') from generate_series(1, 60)) x;
 select t_ok((select count(*) from lx_checks where app_id = 'voxpulse') = 50, 'only the last 50 checks are kept');
 select t_ok(to_regprocedure('public.lx_check_one(text)') is null, 'without pg_net (here) the network functions are not made, and the schema still applies');
+
+
+\echo '── final review fixes'
+reset role;
+-- I-3: the owner is the signed-in user, not any token that names the owner's email
+insert into auth.users (id, email, email_confirmed_at) values ('22222222-2222-4222-8222-222222222222', 'other@example.com', now());
+select t_as('authenticated', null, 'felix@example.com', '22222222-2222-4222-8222-222222222222');
+select t_ok(not lx_is_owner(), 'a token that names the owner''s email but belongs to another user is not the owner');
+select t_err($$select lx_admin_apps()$$, 'NOT_OWNER', 'and is refused');
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok(lx_is_owner(), 'the owner''s own sign-in still is');
+-- I-1: the address is the one the gateway saw (cf-connecting-ip), not what the caller wrote first in x-forwarded-for
+select t_as('anon', null, null, null, '{"x-forwarded-for":"1.1.1.1, 41.66.7.7","cf-connecting-ip":"41.66.7.7"}');
+reset role;
+select t_ok(lx_caller_ip() = '41.66.7.7', 'the caller''s address comes from cf-connecting-ip');
+select t_as('anon', null, null, null, '{"x-forwarded-for":"1.1.1.1, 9.9.9.9, 41.66.7.8"}');
+reset role;
+select t_ok(lx_caller_ip() = '41.66.7.8', 'without it, the last x-forwarded-for entry (the one the gateway added)');
+-- I-2: re-rating cannot undo Hide
+reset role;
+update lx_ratings set status = 'hidden', changes = 0 where app_id = 'voxpulse';
+select t_as('anon', '41.66.1.2');
+select lx_rate('voxpulse', '11111111-1111-4111-8111-111111111111', 5, '', '');
+reset role;
+select t_ok((select status from lx_ratings where app_id = 'voxpulse') = 'hidden', 'a hidden rating stays hidden when its device rates again');
+-- M-3: addresses are kept as keyed fingerprints that the public code alone cannot reverse
+select t_ok(lx_hash('41.66.1.1') <> encode(extensions.digest('41.66.1.1' || 'lx', 'sha256'), 'hex'), 'fingerprints use a secret key kept in the database');
+select t_ok(not has_table_privilege('anon', 'lx_secret', 'select') and not has_table_privilege('authenticated', 'lx_secret', 'select'), 'which nobody outside can read');
+-- M-2: a draft that was never shown is not named publicly when removed
+insert into lx_apps (id, name, open_url) values ('draft-two', 'Draft 2', 'https://draft2.example.org');
+select t_as('authenticated', null, 'felix@example.com');
+select lx_remove_app('draft-two');
+select lx_set_listed('draft-app', false);
+select t_ok(not (lx_catalog()->'removed' ? 'draft-two') and not (lx_catalog()->'removed' ? 'draft-app'), 'a draft never shown is not named in removed, whether hidden or removed');
+-- M-4: the owner cannot point version checks at a private or local address
+select t_err($$select lx_save_app('{"id":"local","name":"Local","open_url":"https://local.example.org","version_source":"file","version_url":"https://127.0.0.1/v.json"}')$$, 'BAD_URL', 'an address written as numbers is refused');
+select t_err($$select lx_save_app('{"id":"local","name":"Local","open_url":"https://localhost/x"}')$$, 'BAD_URL', 'so is localhost');
+reset role;

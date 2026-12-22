@@ -16,7 +16,7 @@ alter default privileges in schema public revoke all on tables from anon, authen
 alter default privileges in schema public revoke all on sequences from anon, authenticated;
 alter default privileges in schema public revoke execute on functions from public, anon, authenticated;
 
-create or replace function public.lx_version() returns text language sql immutable set search_path = public as $$ select '1.0.0' $$;
+create or replace function public.lx_version() returns text language sql immutable set search_path = public as $$ select '1.0.1' $$;
 
 -- ─────────────────────────── Helpers ───────────────────────────
 
@@ -32,7 +32,10 @@ language sql immutable set search_path = public as $$ select coalesce(p ~ '^\d{1
 
 create or replace function public.lx_https(p text) returns boolean
 language sql immutable set search_path = public as $$
-  select coalesce(p ~ '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[^\s<>"]*)?$' and length(p) <= 500, false)
+  select coalesce(p ~ '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[^\s<>"]*)?$' and length(p) <= 500
+    -- a named public host: not an address written as numbers, not localhost or a local-only name
+    and substring(p from '^https://([^/:]+)') ~ '\.[A-Za-z][A-Za-z0-9-]*$'
+    and lower(substring(p from '^https://([^/:]+)')) !~ '(^|\.)(localhost|local|internal|home|lan)$', false)
 $$;
 
 -- ─────────────────────────── Tables ───────────────────────────
@@ -97,6 +100,11 @@ create index if not exists lx_ratings_app_status on public.lx_ratings (app_id, s
 create table if not exists public.lx_rate_log (ip_hash text not null, at timestamptz not null default now());
 create index if not exists lx_rate_log_ip_at on public.lx_rate_log (ip_hash, at);
 
+-- A secret key, made once inside the database, so fingerprints of devices and addresses cannot be reversed by
+-- someone who knows this file (the repository is public).
+create table if not exists public.lx_secret (id int primary key default 1 check (id = 1), key bytea not null);
+insert into public.lx_secret (key) values (extensions.gen_random_bytes(32)) on conflict (id) do nothing;
+
 create table if not exists public.lx_owners (email text primary key check (email = lower(email)));
 
 create table if not exists public.lx_activity (
@@ -119,7 +127,7 @@ create table if not exists public.lx_pending (
 do $$
 declare t text;
 begin
-  foreach t in array array['lx_apps','lx_versions','lx_checks','lx_ratings','lx_rate_log','lx_owners','lx_activity','lx_pending'] loop
+  foreach t in array array['lx_apps','lx_versions','lx_checks','lx_ratings','lx_rate_log','lx_owners','lx_activity','lx_pending','lx_secret'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from public, anon, authenticated', t);
     execute format('grant all on public.%I to service_role', t);
@@ -159,7 +167,7 @@ language sql stable security definer set search_path = public as $$
       where a.listed and a.removed_at is null), '[]'::jsonb),
     'removed', coalesce((
       select jsonb_agg(a.id order by a.id) from lx_apps a
-      where not (a.listed and a.removed_at is null)
+      where not (a.listed and a.removed_at is null) and a.unlisted_at is not null   -- shown once, then taken off
         and coalesce(a.removed_at, a.unlisted_at) > now() - interval '365 days'), '[]'::jsonb),
     'checked_at', now())
 $$;
@@ -171,12 +179,19 @@ grant execute on function public.lx_version() to anon, authenticated;
 
 -- A one-way fingerprint: devices and addresses are never stored as they are.
 create or replace function public.lx_hash(p text) returns text
-language sql immutable set search_path = public as $$ select encode(extensions.digest(coalesce(p, '') || 'lx', 'sha256'), 'hex') $$;
+language sql stable security definer set search_path = public as $$
+  select encode(extensions.hmac(convert_to(coalesce(p, ''), 'UTF8'), (select key from lx_secret where id = 1), 'sha256'), 'hex')
+$$;
 
--- The caller's address: the first entry Supabase's gateway puts in x-forwarded-for.
+-- The caller's address as Supabase's gateway (Cloudflare) saw it: cf-connecting-ip, else the last entry of
+-- x-forwarded-for (the one the gateway added). The first entry is whatever the caller wrote, so it is never used.
 create or replace function public.lx_caller_ip() returns text
 language sql stable set search_path = public as $$
-  select btrim(split_part(coalesce(nullif(current_setting('request.headers', true), '')::json->>'x-forwarded-for', ''), ',', 1))
+  with h as (select coalesce(nullif(current_setting('request.headers', true), ''), '{}')::json j)
+  select coalesce(nullif(btrim(j->>'cf-connecting-ip'), ''),
+                  btrim((regexp_split_to_array(coalesce(j->>'x-forwarded-for', ''), ','))[
+                    cardinality(regexp_split_to_array(coalesce(j->>'x-forwarded-for', ''), ','))]), '')
+  from h
 $$;
 
 -- Rate an app from a launcher. The stars count at once; a review waits for LetxCode to read it. One rating per
@@ -208,7 +223,8 @@ begin
       raise exception 'TOO_MANY: You have changed this rating 3 times today. Try again tomorrow.';
     end if;
     -- new text is read first; the same text keeps where it was (a hidden review stays hidden)
-    v_status := case when v_review = '' then 'published' when v_review = r.review then r.status else 'pending' end;
+    v_status := case when r.status = 'hidden' then 'hidden'      -- LetxCode hid it: rating again cannot undo that
+                     when v_review = '' then 'published' when v_review = r.review then r.status else 'pending' end;
     update lx_ratings set stars = p_stars, review = v_review, name = v_name, status = v_status, ip_hash = v_ip,
       changes = case when changes_day = current_date then changes + 1 else 1 end, changes_day = current_date,
       updated_at = now()
@@ -250,15 +266,15 @@ grant execute on function public.lx_rate(text, uuid, int, text, text), public.lx
 create or replace function public.lx_is_owner() returns boolean
 language sql stable security definer set search_path = public as $$
   select coalesce(auth.jwt()->>'role', '') = 'authenticated'
-     and exists (select 1 from lx_owners o join auth.users u on lower(u.email) = o.email
-                 where o.email = lower(coalesce(auth.jwt()->>'email', '')) and u.email_confirmed_at is not null)
+     and exists (select 1 from auth.users u join lx_owners o on o.email = lower(u.email)
+                 where u.id = auth.uid() and u.email_confirmed_at is not null)
 $$;
 
 create or replace function public.lx_need_owner() returns text
 language plpgsql stable security definer set search_path = public as $$
 begin
   if not lx_is_owner() then raise exception 'NOT_OWNER: Only LetxCode''s owner can do that. Sign in again.'; end if;
-  return lower(auth.jwt()->>'email');
+  return (select lower(email) from auth.users where id = auth.uid());
 end $$;
 
 create or replace function public.lx_log(p_who text, p_action text, p_app text, p_detail jsonb default '{}'::jsonb) returns void
@@ -300,7 +316,7 @@ begin
   end if;
   if v_name = '' then raise exception 'BAD_INPUT: The app needs a name.'; end if;
   foreach u in array array[p->>'open_url', nullif(p->>'icon_url', ''), nullif(p->>'mirror_url', ''), nullif(p->>'version_url', '')] loop
-    if u is not null and not lx_https(u) then raise exception 'BAD_URL: Every address must start with https://.'; end if;
+    if u is not null and not lx_https(u) then raise exception 'BAD_URL: Every address must start with https:// and name a public web address.'; end if;
   end loop;
   if p->>'open_url' is null then raise exception 'BAD_URL: The app needs its address.'; end if;
   if v_col !~ '^#[0-9a-f]{6}$' then raise exception 'BAD_INPUT: The colour is written like #3b4fd8.'; end if;
@@ -342,7 +358,7 @@ language plpgsql security definer set search_path = public as $$
 declare v_who text := lx_need_owner();
 begin
   update lx_apps set listed = coalesce(p_listed, false),
-    unlisted_at = case when coalesce(p_listed, false) then null else now() end,
+    unlisted_at = case when coalesce(p_listed, false) then null when listed then now() else unlisted_at end,
     removed_at = case when coalesce(p_listed, false) then null else removed_at end
   where id = p_app;
   if not found then raise exception 'NO_APP: That app is not in the list.'; end if;
@@ -354,7 +370,8 @@ create or replace function public.lx_remove_app(p_app text) returns void
 language plpgsql security definer set search_path = public as $$
 declare v_who text := lx_need_owner();
 begin
-  update lx_apps set removed_at = now(), unlisted_at = now(), listed = false where id = p_app;
+  update lx_apps set removed_at = now(), unlisted_at = case when listed then now() else unlisted_at end, listed = false
+  where id = p_app;
   if not found then raise exception 'NO_APP: That app is not in the list.'; end if;
   perform lx_log(v_who, 'remove_app', p_app);
 end $$;

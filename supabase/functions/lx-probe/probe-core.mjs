@@ -65,9 +65,13 @@ export function isPublicIp(ip) {
   if (!h) return false;                                                       // anything unreadable is not public
   if (h.every((x) => x === 0)) return false;                                  // ::
   if (h.slice(0, 7).every((x) => x === 0) && h[7] === 1) return false;        // ::1
-  if (h.slice(0, 5).every((x) => x === 0) && h[5] === 0xffff) {               // ::ffff:a.b.c.d
-    return v4Public([h[6] >> 8, h[6] & 255, h[7] >> 8, h[7] & 255]);
-  }
+  const tail4 = [h[6] >> 8, h[6] & 255, h[7] >> 8, h[7] & 255];
+  if (h.slice(0, 5).every((x) => x === 0) && h[5] === 0xffff) return v4Public(tail4);          // ::ffff:a.b.c.d
+  if (h.slice(0, 6).every((x) => x === 0)) return v4Public(tail4);                              // ::a.b.c.d (old form)
+  if (h.slice(0, 4).every((x) => x === 0) && h[4] === 0xffff && h[5] === 0) return v4Public(tail4); // ::ffff:0:a.b.c.d
+  if (h[0] === 0x2002) return false;                                          // 6to4: carries an IPv4 address
+  if (h[0] === 0x2001 && h[1] === 0) return false;                            // Teredo
+  if ((h[0] & 0xffc0) === 0xfec0) return false;                               // fec0::/10 old site-local
   if ((h[0] & 0xfe00) === 0xfc00) return false;                               // fc00::/7 unique local
   if ((h[0] & 0xffc0) === 0xfe80) return false;                               // fe80::/10 link-local
   if ((h[0] & 0xff00) === 0xff00) return false;                               // multicast

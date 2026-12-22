@@ -7,14 +7,14 @@ The app list, versions, ratings and reviews, and the Engine Room's owner actions
 | Project | **LetxCode**, ref `vzxizzehiqqtnurjqzoj`, organisation FKA (ffgenschool account), West EU (Ireland), free plan |
 | Address | https://vzxizzehiqqtnurjqzoj.supabase.co |
 | Public key | `sb_publishable_SCdMt23EPCTyw6e_gjQIVQ_VWuiPhIP`: the only key a launcher or web page ever carries |
-| Version | `lx_version()` = 1.0.0 |
+| Version | `lx_version()` = 1.0.1 (1.0.1: fixes from the final review) |
 | Files | `supabase/schema.sql` (the source), `supabase/migrations/` (what was applied live), `supabase/functions/lx-probe/` |
 
 ## What is in it
 
 - **Tables** (row security on, no policies, and no rights for the public or signed-in users):
   - `lx_apps`, `lx_versions`, `lx_checks` and `lx_pending`: the apps, their versions, and the version checks;
-  - `lx_ratings` and `lx_rate_log`: ratings, with devices and addresses stored only hashed;
+  - `lx_ratings` and `lx_rate_log`: ratings, with devices and addresses stored only as keyed fingerprints (`lx_secret` holds the key and nobody outside can read it);
   - `lx_owners` and `lx_activity`: who may use the Engine Room, and what was changed.
 - **For everyone**, with the public key:
   - `lx_catalog()`: listed apps, with version, notes, stars, the 5→1 breakdown and the last good check, plus apps removed in the last year;

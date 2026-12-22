@@ -6,6 +6,9 @@
 #   LX_BACKUP_KEY  a long passphrase of his own; keep it in a password manager, as without it the copy cannot be opened
 # Until both are set the run says so and does nothing.
 #
+# The copy holds the public schema (tables, data, functions). The schedules (pg_cron) and sign-ins (auth) are not in it:
+# on a new project, run supabase/migrations/ first, then load the copy's data.
+#
 # To restore: download the artifact, then
 #   gpg --batch --pinentry-mode loopback --passphrase "<LX_BACKUP_KEY>" -d letxcode-<date>.sql.gz.gpg | gunzip > letxcode.sql
 name: Weekly database copy
