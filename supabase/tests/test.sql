@@ -40,7 +40,7 @@ select t_ok(public.lx_clean(E'a\u202eb\u0007c', 10) = 'abc', 'cleaning strips di
 select t_ok(public.lx_clean('  abcdef  ', 3) = 'abc', 'and trims and cuts to length');
 select t_ok(public.lx_is_version('2.11.0') and public.lx_is_version('1') and not public.lx_is_version('latest') and not public.lx_is_version('1.2.3.4.5'), 'versions are dotted numbers');
 select t_ok(not public.lx_https('http://x.y') and public.lx_https('https://x.y/a') and not public.lx_https('https://') and not public.lx_https(null), 'only https addresses');
-select t_ok(public.lx_version() = '1.0.1', 'the database reports 1.0.1');
+select t_ok(public.lx_version() = '1.0.2', 'the database reports 1.0.2');
 
 \echo '── 2: the public catalog'
 reset role;
@@ -145,6 +145,7 @@ select t_ok((select count(*) from lx_activity where action = 'save_app' and app_
 select t_ok((select colour from lx_apps where id = 'newapp') = '#0f766e', 'colours are kept in small letters');
 select t_as('authenticated', null, 'felix@example.com');
 select t_ok((lx_save_app('{"id":"newapp","name":"NewApp 2","open_url":"https://newapp.example.org"}')->>'listed')::boolean, 'saving again updates it, and leaves whether it is shown alone');
+select t_err($$select lx_save_app('{"mode":"add","id":"newapp","name":"Someone else","open_url":"https://other.example.org"}')$$, 'TAKEN', 'adding an app whose link name is taken is refused, never an overwrite');
 select lx_order_apps(array['newapp','voxpulse','timemaster']);
 select t_ok((select string_agg(a->>'id', ',') from jsonb_array_elements(lx_catalog()->'apps') a) = 'newapp,voxpulse,timemaster', 'the order set in the Engine Room is the catalog''s order');
 select lx_set_listed('newapp', false);
@@ -232,4 +233,26 @@ select t_ok(not (lx_catalog()->'removed' ? 'draft-two') and not (lx_catalog()->'
 -- M-4: the owner cannot point version checks at a private or local address
 select t_err($$select lx_save_app('{"id":"local","name":"Local","open_url":"https://local.example.org","version_source":"file","version_url":"https://127.0.0.1/v.json"}')$$, 'BAD_URL', 'an address written as numbers is refused');
 select t_err($$select lx_save_app('{"id":"local","name":"Local","open_url":"https://localhost/x"}')$$, 'BAD_URL', 'so is localhost');
+reset role;
+
+\echo '── Engine Room: activity and System check'
+select t_as('authenticated', null, 'someone@example.com');
+select t_err($$select lx_activity_list(0)$$, 'NOT_OWNER', 'Activity is the owner''s alone');
+select t_err($$select lx_system()$$, 'NOT_OWNER', 'and so is the System check');
+select t_as('anon');
+select t_err($$select lx_system()$$, 'permission denied', 'the public cannot call the System check at all');
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok(jsonb_array_length(lx_activity_list(0)) between 1 and 30 and (lx_activity_list(0)->0->>'action') is not null, 'Activity lists the changes, newest first, 30 a page');
+select t_ok((lx_activity_list(0)->0->>'at')::timestamptz >= (lx_activity_list(0)->-1->>'at')::timestamptz, 'newest first');
+select t_ok(lx_activity_list(1000) = '[]'::jsonb, 'a page past the end is empty');
+select t_ok((lx_system()->>'version') = lx_version() and (lx_system()->>'tables')::int = 9 and (lx_system()->>'tables_without_rls')::int = 0 and (lx_system()->>'api_grants')::int = 0, 'the System check counts 9 tables, none without row security, no rights for the public');
+reset role;
+grant select on lx_versions to anon;
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok((lx_system()->>'api_grants')::int >= 1, 'a right given to the public on any LetxCode table shows in the System check');
+reset role;
+revoke select on lx_versions from anon;
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok(lx_system()->'jobs' = '[]'::jsonb and (lx_system()->>'checks_set_up')::boolean = false, 'here, with no schedules, it says version checks are not set up');
+select t_ok(lx_system() ? 'last_check_at' and lx_system() ? 'last_ok_at' and (lx_system()->>'owners')::int = 2, 'it gives the last check, the last good check and the number of owners');
 reset role;
