@@ -52,9 +52,12 @@ create table if not exists public.lx_apps (
   github_repo text check (github_repo is null or github_repo ~ '^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$'),
   listed boolean not null default false,
   removed_at timestamptz,
+  unlisted_at timestamptz,          -- when it was last taken off the list (launchers label installed copies)
   position int not null default 100,
   created_at timestamptz not null default now()
 );
+
+alter table public.lx_apps add column if not exists unlisted_at timestamptz;
 
 create table if not exists public.lx_versions (
   app_id text not null references public.lx_apps(id) on delete cascade,
@@ -123,3 +126,43 @@ begin
   end loop;
 end $$;
 revoke all on all sequences in schema public from public, anon, authenticated;
+
+-- Version strings as numbers, so 2.11.0 sorts above 2.10.0.
+create or replace function public.lx_vkey(p text) returns int[]
+language sql immutable set search_path = public as $$ select string_to_array(p, '.')::int[] $$;
+
+-- ─────────────────────────── The public catalog ───────────────────────────
+-- Listed apps with their current version and notes, the stars (hidden ratings left out) and the last good check,
+-- plus the apps taken off the list in the last year, so a launcher can label an installed copy "No longer offered".
+create or replace function public.lx_catalog() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'apps', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', a.id, 'name', a.name, 'tagline', a.tagline, 'description', a.description, 'category', a.category,
+        'colour', a.colour, 'icon_url', a.icon_url, 'open_url', a.open_url, 'mirror_url', a.mirror_url,
+        'version', v.version, 'built', v.built, 'notes', coalesce(v.notes, '[]'::jsonb),
+        'stars_avg', r.avg, 'stars_n', coalesce(r.n, 0),
+        'breakdown', jsonb_build_object('5', coalesce(r.s5, 0), '4', coalesce(r.s4, 0), '3', coalesce(r.s3, 0),
+                                        '2', coalesce(r.s2, 0), '1', coalesce(r.s1, 0)),
+        'last_ok_at', c.last_ok
+      ) order by a.position, a.name)
+      from lx_apps a
+      left join lateral (select x.version, x.built, x.notes from lx_versions x where x.app_id = a.id
+                         order by lx_vkey(x.version) desc limit 1) v on true
+      left join lateral (select round(avg(stars)::numeric, 1) avg, count(*) n,
+                                count(*) filter (where stars = 5) s5, count(*) filter (where stars = 4) s4,
+                                count(*) filter (where stars = 3) s3, count(*) filter (where stars = 2) s2,
+                                count(*) filter (where stars = 1) s1
+                         from lx_ratings x where x.app_id = a.id and x.status <> 'hidden') r on true
+      left join lateral (select max(at) last_ok from lx_checks x where x.app_id = a.id and x.ok) c on true
+      where a.listed and a.removed_at is null), '[]'::jsonb),
+    'removed', coalesce((
+      select jsonb_agg(a.id order by a.id) from lx_apps a
+      where not (a.listed and a.removed_at is null)
+        and coalesce(a.removed_at, a.unlisted_at) > now() - interval '365 days'), '[]'::jsonb),
+    'checked_at', now())
+$$;
+revoke all on function public.lx_catalog() from public;
+grant execute on function public.lx_catalog() to anon, authenticated;
+grant execute on function public.lx_version() to anon, authenticated;
