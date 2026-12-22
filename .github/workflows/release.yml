@@ -29,6 +29,7 @@ jobs:
           test "$C" = "$T" && test "$T" = "$P"
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: node scripts/check-ui.mjs
+      - run: node scripts/look-audit.mjs
 
   release:
     needs: test
