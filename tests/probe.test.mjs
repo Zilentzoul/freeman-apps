@@ -14,6 +14,7 @@ function web(pages, dns = {}) {
         seen.push(String(url));
         assert.equal(init.redirect, 'manual', 'redirects are followed by hand, so each hop is checked');
         const p = pages[String(url)];
+        if (!p && /\/icons\/(64|512|wide)\.png$/.test(url)) return new Response('png', { headers: { 'content-type': 'image/png' } });
         if (!p) return new Response('Not found', { status: 404 });
         return new Response(p.body ?? '', { status: p.status ?? 200, headers: p.headers ?? {} });
       },
@@ -107,7 +108,7 @@ test('a good app with no version file says so', async () => {
   assert.equal(r.version_source, 'none');
   assert.equal(r.version_url, null);
   assert.ok(!r.found.includes('version'));
-  assert.equal(r.name, 'NewApp — fees', 'falls back to the page title');
+  assert.equal(r.name, 'NewApp', 'falls back to the page title, without what follows the dash');
   assert.equal(r.colour, '#0f766e', 'and its theme colour');
 });
 
@@ -146,4 +147,87 @@ test('isPublicIp knows the private ranges', () => {
     assert.equal(isPublicIp(ip), false, ip);
   }
   for (const ip of ['93.184.216.34', '172.32.0.1', '100.128.0.1', '2606:4700::1111']) assert.equal(isPublicIp(ip), true, ip);
+});
+
+// ── every kind of icon, and the rest of the card ──
+const IMG = (type = 'image/png') => ({ body: 'img', headers: { 'content-type': type } });
+const page = (head) => ({ body: `<!doctype html><html><head><title>Fees</title>${head}</head><body></body></html>` });
+const iconOf = async (head, files, manifest) => (await probe('https://a.example.org', web({ 'https://a.example.org/': page(head), ...files,
+  ...(manifest ? { 'https://a.example.org/m.json': { body: JSON.stringify(manifest) } } : {}) }).deps)).icon_url;
+
+test('with no install details, the phone icon is used before the small favicon', async () => {
+  assert.equal(await iconOf('<link rel="icon" href="/f32.png" sizes="32x32"><link rel="apple-touch-icon" href="/touch.png">',
+    { 'https://a.example.org/touch.png': IMG(), 'https://a.example.org/f32.png': IMG() }), 'https://a.example.org/touch.png');
+});
+test('a favicon alone is used: a drawing first, then the largest', async () => {
+  const files = { 'https://a.example.org/f.svg': IMG('image/svg+xml'), 'https://a.example.org/f32.png': IMG(), 'https://a.example.org/f96.png': IMG() };
+  assert.equal(await iconOf('<link rel="shortcut icon" href="f32.png" sizes="32x32"><link rel="icon" type="image/svg+xml" href="f.svg">', files), 'https://a.example.org/f.svg');
+  assert.equal(await iconOf('<link rel="icon" href="f32.png" sizes="32x32"><link rel="icon" href="f96.png" sizes="96x96">', files), 'https://a.example.org/f96.png');
+});
+test('a page that names no icon still has its /favicon.ico found', async () => {
+  assert.equal(await iconOf('', { 'https://a.example.org/favicon.ico': IMG('image/x-icon') }), 'https://a.example.org/favicon.ico');
+});
+test('an icon that is missing, or is really a page, is passed over for the next one', async () => {
+  assert.equal(await iconOf('<link rel="manifest" href="/m.json"><link rel="icon" href="/good.png">',
+    { 'https://a.example.org/i512.png': { body: '<html>', headers: { 'content-type': 'text/html' } }, 'https://a.example.org/good.png': IMG() },
+    { name: 'Fees', icons: [{ src: '/i512.png', sizes: '512x512' }, { src: '/gone.png', sizes: '192x192' }] }), 'https://a.example.org/good.png');
+  assert.equal(await iconOf('', { 'https://a.example.org/favicon.ico': { body: '<html>', headers: { 'content-type': 'text/html' } } }), null);
+});
+test('a small or whole-size icon in the install details is better than none', async () => {
+  assert.equal(await iconOf('<link rel="manifest" href="/m.json">', { 'https://a.example.org/any.svg': IMG('image/svg+xml') }, { name: 'Fees', icons: [{ src: '/any.svg', sizes: 'any' }] }), 'https://a.example.org/any.svg');
+  assert.equal(await iconOf('<link rel="manifest" href="/m.json">', { 'https://a.example.org/64.png': IMG() }, { name: 'Fees', icons: [{ src: '/64.png', sizes: '64x64' }] }), 'https://a.example.org/64.png');
+});
+test('an icon on a private address, or over http, is never asked for', async () => {
+  const w = web({ 'https://a.example.org/': page('<link rel="icon" href="https://inside.example.org/i.png"><link rel="icon" href="http://b.example.org/i.png"><link rel="icon" href="data:image/png;base64,AAAA">') }, { 'inside.example.org': ['10.0.0.5'] });
+  assert.equal((await probe('https://a.example.org', w.deps)).icon_url, null);
+  assert.ok(!w.seen.some((u) => /inside|^http:|^data:/.test(u)), w.seen.join());
+});
+test('a big icon is not downloaded whole, and never fails the lookup', async () => {
+  assert.equal(await iconOf('<link rel="icon" href="/big.png">', { 'https://a.example.org/big.png': { body: 'x'.repeat(400 * 1024), headers: { 'content-type': 'image/png' } } }), 'https://a.example.org/big.png');
+});
+test('a page naming hundreds of icons is asked for only a few', async () => {
+  const w = web({ 'https://a.example.org/': page(Array.from({ length: 300 }, (_, i) => `<link rel="icon" href="/i${i}.png">`).join('')) });
+  await probe('https://a.example.org', w.deps);
+  assert.ok(w.seen.filter((u) => /\/i\d+\.png$/.test(u)).length <= 6, String(w.seen.length));
+});
+test('the name, short line, description and kind come from whatever the page offers', async () => {
+  const long = 'Track every fee for every pupil, send reminders, and see who has paid this term. It also prints receipts and reports for the head teacher.';
+  const r = await probe('https://a.example.org', web({ 'https://a.example.org/': { body: `<head><title>School Fees | Home</title><meta property="og:site_name" content="FeesDesk"><meta property="og:description" content="${long}"></head>` } }).deps);
+  assert.equal(r.name, 'FeesDesk'); assert.equal(r.description, long);
+  assert.equal(r.tagline, 'Track every fee for every pupil, send reminders, and see who has paid this term.');
+  assert.equal(r.category, 'school');
+  const t = await probe('https://a.example.org', web({ 'https://a.example.org/': { body: '<title>Stock — Count what is on the shelf</title>' } }).deps);
+  assert.equal(t.name, 'Stock'); assert.equal(t.tagline, 'Count what is on the shelf'); assert.equal(t.category, null);
+});
+test('a long line with no full stop is cut between words', async () => {
+  const r = await probe('https://a.example.org', web({ 'https://a.example.org/': { body: `<title>X app</title><meta name="description" content="${'timetable '.repeat(20)}">` } }).deps);
+  assert.ok(r.tagline.length <= 90 && /timetable…$/.test(r.tagline), r.tagline);
+});
+
+test('a page built to be slow to read is read quickly', async () => {
+  for (const bit of ['<meta ', '<link ', '<title ', '<title>', '<link rel="icon" href="']) {
+    const t = Date.now();
+    await probe('https://a.example.org', web({ 'https://a.example.org/': { body: bit.repeat(200000 / bit.length) } }).deps);
+    assert.ok(Date.now() - t < 500, `${bit} took ${Date.now() - t} ms`);
+  }
+});
+test('"Home | FKA Portal" is called FKA Portal, and a colon is part of a name', async () => {
+  const nameOf = async (t) => (await probe('https://a.example.org', web({ 'https://a.example.org/': { body: `<title>${t}</title>` } }).deps)).name;
+  assert.equal(await nameOf('Home | FKA Portal'), 'FKA Portal');
+  assert.equal(await nameOf('Quiz 2: Fractions'), 'Quiz 2: Fractions');
+});
+test('a one-colour or masked icon does not beat the ordinary one', async () => {
+  const files = { 'https://a.example.org/mono.png': IMG(), 'https://a.example.org/mask.png': IMG(), 'https://a.example.org/any.png': IMG() };
+  assert.equal(await iconOf('<link rel="manifest" href="/m.json">', files, { name: 'Fees', icons: [{ src: '/mono.png', sizes: '512x512', purpose: 'monochrome' }, { src: '/mask.png', sizes: '512x512', purpose: 'maskable' }, { src: '/any.png', sizes: '192x192' }] }), 'https://a.example.org/any.png');
+});
+test('a project page on a shared site uses its own favicon, not the site\u2019s', async () => {
+  const w = web({ 'https://me.github.io/fees/': page(''), 'https://me.github.io/favicon.ico': IMG('image/x-icon') });
+  assert.equal((await probe('https://me.github.io/fees/', w.deps)).icon_url, null);
+});
+test('a favicon.ico sent without its type still counts', async () => {
+  assert.equal(await iconOf('', { 'https://a.example.org/favicon.ico': IMG('application/octet-stream') }), 'https://a.example.org/favicon.ico');
+});
+test('text is never cut through the middle of an emoji', async () => {
+  const r = await probe('https://a.example.org', web({ 'https://a.example.org/': { body: `<title>X</title><meta name="description" content="${'a'.repeat(599)}😀 more">` } }).deps);
+  assert.ok(r.description.isWellFormed() && r.tagline.isWellFormed());
 });

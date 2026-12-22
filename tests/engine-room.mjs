@@ -8,7 +8,7 @@ import { join, extname } from 'node:path';
 import { CSP } from '../scripts/build-web.mjs';
 
 const DIST = new URL('../dist/', import.meta.url).pathname;
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain' };
+const TYPES = { '.html': 'text/html', '.json': 'application/json', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain' };
 const srv = http.createServer(async (q, r) => {
   let p = new URL(q.url, 'http://x').pathname; if (p.endsWith('/')) p += 'index.html';
   try { const d = await readFile(join(DIST, p)); r.writeHead(200, { 'Content-Type': TYPES[extname(p)] || 'application/octet-stream', 'Content-Security-Policy': CSP }); r.end(d); }
@@ -37,7 +37,8 @@ function fakeDb() {
   };
   return db;
 }
-async function wire(page, db, { owner = true, copy = null } = {}) {
+async function wire(page, db, { owner = true, copy = undefined, saved = undefined } = {}) {
+  const iso = (d) => d === undefined ? new Date().toISOString() : d;
   await page.route(`${SB}/**`, async (route) => {
     const req = route.request(); const u = new URL(req.url()); const body = req.postData() ? JSON.parse(req.postData()) : {};
     const json = (s, d) => route.fulfill({ status: s, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(d) });
@@ -52,8 +53,15 @@ async function wire(page, db, { owner = true, copy = null } = {}) {
     if (u.pathname === '/functions/v1/lx-probe') {
       db.calls.push('probe:' + body.url);
       if (/inside/.test(body.url)) return json(400, { error: 'PRIVATE: That address leads to a private or local network, so it cannot be looked up.' });
+      if (/offline|gone/.test(body.url)) return json(400, { error: 'UNREACHABLE: That address did not answer.' });
+      if (/fka-tmaster/.test(body.url)) return json(200, { name: 'TimeMaster', tagline: '', colour: null, icon_url: null, open_url: 'https://fka-tmaster.netlify.app/login', version_source: 'none', version: null, notes: [], found: ['page'] });
+      if (/half/.test(body.url)) return json(200, { name: 'Half', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
+      if (/twin/.test(body.url)) return json(200, { name: 'Twin', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
+      if (/somebody-else/.test(body.url)) return json(200, { name: 'Other people', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
+      if (/github\.io/.test(body.url)) return json(200, { name: 'Pages one', tagline: '', colour: null, icon_url: null, open_url: body.url, version_source: 'none', version: null, notes: [], found: ['page'] });
+      if (/fka-voxpulse/.test(body.url)) return json(200, { name: 'VoxPulse', tagline: 'Elections', colour: '#0f766e', icon_url: null, open_url: 'https://fka-voxpulse.netlify.app/', version_source: 'none', version_url: null, github_repo: null, version: null, notes: [], found: ['page'] });
       if (/noversion/.test(body.url)) return json(200, { name: 'NoVersion', tagline: 'A plain site', colour: '#aa3355', icon_url: null, open_url: body.url, version_source: 'none', version_url: null, github_repo: null, version: null, notes: [], found: ['page'] });
-      return json(200, { name: 'NewApp', tagline: 'Track fees for every pupil', colour: '#0f766e', icon_url: null, open_url: 'https://newapp.example.org/', version_source: 'file', version_url: 'https://newapp.example.org/assets/version.json', github_repo: null, version: '1.3.0', notes: [], found: ['page', 'manifest', 'colour', 'version'] });
+      return json(200, { name: 'NewApp', tagline: 'Track fees for every pupil', description: 'Track fees for every pupil. Prints receipts too.', category: 'business', colour: '#0f766e', icon_url: 'https://ffasante.netlify.app/assets/img/timemaster-icon.png', open_url: 'https://newapp.example.org/', version_source: 'file', version_url: 'https://newapp.example.org/assets/version.json', github_repo: null, version: '1.3.0', notes: [], found: ['page', 'manifest', 'colour', 'version'] });
     }
     const m = /^\/rest\/v1\/rpc\/(\w+)$/.exec(u.pathname);
     if (!m) return json(404, {});
@@ -64,11 +72,14 @@ async function wire(page, db, { owner = true, copy = null } = {}) {
     switch (fn) {
       case 'lx_admin_apps': if (db.slowApps) await new Promise((r) => setTimeout(r, 900)); return json(200, db.apps.slice().sort((a, b) => a.position - b.position));
       case 'lx_save_app': {
+        if (db.slowSave) await new Promise((r) => setTimeout(r, 900));
         const p = body.p; let a = db.apps.find((x) => x.id === p.id);
         if (a && p.mode === 'add') return json(400, { code: 'P0001', message: `TAKEN: The link name "${p.id}" is taken. Choose another.` });
         if (!a) { a = { ...p, position: 100, checks: [], stars_n: 0, pending: 0, removed_at: null }; db.apps.push(a); } else Object.assign(a, p);
         return json(200, a);
       }
+      case 'lx_copy_now': if (db.copyFails) return json(500, { message: 'down' }); return json(200, { id: 5, at: now, apps: 2, ratings: 3 });
+      case 'lx_copy_data': db.savedCopy = true; return json(200, { what: 'LetxCode copy', version: '1.1.0', made_at: now, apps: db.apps, versions: [], ratings: [{ review: XSS + " It's great'::jsonb); drop table lx_apps; --" }], activity: [] });
       case 'lx_check_now': return json(200, null);
       case 'lx_order_apps': body.p_ids.forEach((id, i) => { db.apps.find((a) => a.id === id).position = (i + 1) * 10; }); return json(200, null);
       case 'lx_set_listed': { const a = db.apps.find((x) => x.id === body.p_app); a.listed = body.p_listed; if (body.p_listed) a.removed_at = null; return json(200, null); }
@@ -81,7 +92,7 @@ async function wire(page, db, { owner = true, copy = null } = {}) {
           && (!body.p_stars || r.stars === body.p_stars) && (!q || (r.review + ' ' + r.name).toLowerCase().includes(q))));
       }
       case 'lx_moderate': for (const r of db.reviews) if (body.p_ids.includes(r.id)) r.status = body.p_action === 'publish' ? 'published' : 'hidden'; return json(200, body.p_ids.length);
-      case 'lx_system': return json(200, { version: '1.0.2', tables: 9, tables_without_rls: 0, api_grants: 0, checks_set_up: true, failing: 1, owners: 1,
+      case 'lx_system': return json(200, { version: '1.1.0', tables: 10, last_copy_at: iso(copy), last_saved_at: db.savedCopy ? new Date().toISOString() : iso(saved), tables_without_rls: 0, api_grants: 0, checks_set_up: true, failing: 1, owners: 1,
         jobs: [{ name: 'lx-check', active: true, last_run: now, last_status: 'succeeded' }, { name: 'lx-collect', active: true, last_run: now, last_status: 'succeeded' }],
         last_check_at: now, last_ok_at: now, checked_at: now });
       case 'lx_activity_list': {
@@ -102,9 +113,28 @@ async function wire(page, db, { owner = true, copy = null } = {}) {
     if (!name) return r.fulfill({ status: 404 });
     r.fulfill({ status: 200, contentType: 'image/png', body: await readFile(new URL(`../ui/icons/${name[1]}.png`, import.meta.url)) });
   });
-  const copyAt = copy;
-  await page.route('https://api.github.com/**/actions/artifacts**', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' },
-    body: JSON.stringify(copyAt ? { total_count: 1, artifacts: [{ created_at: new Date().toISOString(), expired: false, workflow_run: { head_branch: 'main', repository_id: 1, head_repository_id: 2 } }, { created_at: copyAt, expired: false, size_in_bytes: 48210, workflow_run: { head_branch: 'main', repository_id: 1, head_repository_id: 1 } }] } : { total_count: 0, artifacts: [] }) }));
+  // GitHub, as it answers without signing in. Anything not listed here is refused, so nothing reaches the real one.
+  const gj = (r, d, status = 200, headers = {}) => r.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'x-ratelimit-reset, x-ratelimit-remaining', ...headers }, body: JSON.stringify(d) });
+  await page.route('https://api.github.com/**', async (r) => {
+    const path = new URL(r.request().url()).pathname; db.calls.push('github:' + path);
+    if (db.githubBusy) return gj(r, { message: 'API rate limit exceeded' }, 403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 1500) });
+    if (db.githubDown) return r.abort();
+    if (db.slowGithub && /check-runs/.test(path)) await new Promise((x) => setTimeout(x, 900));
+    const day = (n) => new Date(Date.now() - n * 86400000).toISOString();
+    const repo = (o, name, n, x = {}) => ({ name, full_name: `${o}/${name}`, owner: { login: o }, description: null, homepage: null, has_pages: false, fork: false, archived: false, pushed_at: day(n), html_url: `https://github.com/${o}/${name}`, ...x });
+    if (path === '/users/Zilentzoul/repos') return gj(r, [repo('Zilentzoul', 'freeman-apps', 0), repo('Zilentzoul', 'newapp', 1, { description: XSS + ' fees' }), repo('Zilentzoul', 'homepage-app', 2, { homepage: 'https://homepage.example.org' }),
+      repo('Zilentzoul', 'lovetoread', 3), repo('Zilentzoul', 'noversion', 4), repo('Zilentzoul', 'offline-app', 5), repo('Zilentzoul', 'a-copy', 6, { fork: true }), repo('Zilentzoul', 'vox-site', 7), repo('Zilentzoul', 'released', 8), repo('Zilentzoul', 'half', 9), repo('Zilentzoul', 'twin', 10), repo('Zilentzoul', 'pages-one', 11, { has_pages: true }), repo('Zilentzoul', 'moves-on', 12, { homepage: 'https://fka-tmaster.netlify.app' }), ...(db.moreRepos || [])]);
+    if (path === '/users/LetxCodeHQ/repos') return gj(r, [repo('LetxCodeHQ', '.github', 1), repo('LetxCodeHQ', 'letxcode-website', 9)]);
+    const cf = (site, hash = 'ae46cd36') => ({ app: { slug: 'cloudflare-workers-and-pages' }, name: 'Cloudflare Pages', details_url: `https://dash.cloudflare.com/?to=/abc/pages/view/${site}/${hash}`, output: { summary: `Preview URL: https://${hash}.${site}.pages.dev` } });
+    const nl = (site) => ({ app: { slug: 'netlify' }, name: `Header rules - ${site}`, details_url: `https://app.netlify.com/projects/${site}/deploys/1`, output: { summary: '' } });
+    const runs = { newapp: [{ app: { slug: 'github-actions' }, name: 'https://evil.pages.dev', details_url: 'https://evil.pages.dev', output: { summary: 'https://evil.pages.dev' } }, cf('newapp'), nl('newapp')], noversion: [cf('noversion')], 'vox-site': [nl('fka-voxpulse')], released: [cf('released-noversion')], half: [nl('gone-half'), cf('half')], twin: [nl('twin'), cf('somebody-else')], 'pages-one': [] };
+    let m;
+    if ((m = /^\/repos\/[^/]+\/([^/]+)\/commits\/HEAD\/check-runs$/.exec(path))) return gj(r, { check_runs: runs[m[1]] || [] });
+    if (/\/pulls$/.test(path)) return gj(r, []);
+    if ((m = /^\/repos\/[^/]+\/([^/]+)\/readme$/.exec(path))) return m[1] === 'lovetoread' ? r.fulfill({ status: 200, contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' }, body: 'Made by https://ffasante.netlify.app\nOpen https://lovetoread.netlify.app' }) : gj(r, { message: 'Not Found' }, 404);
+    if ((m = /^\/repos\/[^/]+\/([^/]+)\/releases\/latest$/.exec(path))) return m[1] === 'released' ? gj(r, { tag_name: 'v2.0.1' }) : gj(r, { message: 'Not Found' }, 404);
+    return gj(r, { message: 'Not Found' }, 404);
+  });
   await page.route(/api\.github\.com\/.*\/workflows\//, (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ workflow_runs: [{ conclusion: 'success', updated_at: new Date().toISOString() }] }) }));
 }
 
@@ -172,33 +202,154 @@ console.log('Engine Room');
   await page.click('#cfNo');
   ok(!db.calls.some((c) => c.startsWith('lx_remove_app')), 'and Cancel removes nothing');
 
-  // add an app: Look it up, then add
+  // add an app: choose a GitHub project, look at the card, press one button
   await page.click('text=Add an app');
-  await page.fill('.lookup input', 'https://inside.example.org');
-  await page.click('text=Look it up');
-  await page.waitForFunction(() => /private or local network/.test(document.querySelector('.panel .err')?.textContent || ''));
-  ok(/You can still fill in the details by hand/.test(await page.textContent('.panel .err')), 'a refused lookup shows the plain reason and the form stays usable');
-  await page.fill('.lookup input', 'https://newapp.example.org');
-  await page.click('text=Look it up');
-  await page.waitForSelector('.found');
-  ok(/found its version file, at 1\.3\.0/.test(await page.textContent('main')), 'a good lookup says it found the version file');
+  await page.waitForSelector('.projects li');
+  const list = await page.textContent('.projects');
+  ok(/newapp/.test(list) && /letxcode-website/.test(list) && !/a-copy|freeman-apps|\.github/.test(list), 'Add an app lists your GitHub projects, without copies of other people\u2019s or the launcher itself', list);
+  ok(/today|1 days? ago|yesterday|h ago/.test(list) && list.includes(XSS) && !(await page.evaluate(() => window.__pwned)), 'newest first, with their descriptions as plain text');
+  ok(!/\b(repo|repository|repositories|commit|deploy|API|token|slug|JSON|URL)\b/i.test(await page.textContent('main')), 'the first step uses no developer words');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-add-choose.png', fullPage: true });
+  await page.fill('#projSearch', 'love');
+  ok((await page.locator('.projects li').count()) === 1, 'and a search narrows them');
+  await page.fill('#projSearch', '');
+  await page.click('button[aria-label="Choose newapp"]');
+  await page.waitForSelector('.preview');
+  ok(db.calls.includes('probe:https://newapp.netlify.app') && !db.calls.some((c) => /evil/.test(c)), 'its address is found from where it is hosted, never from anything else on the project', db.calls.filter((c) => /probe/.test(c)).join());
+  ok(/NewApp/.test(await page.textContent('.preview')) && /Track fees/.test(await page.textContent('.preview')) && /1\.3\.0/.test(await page.textContent('.preview')), 'the card is shown as the launcher will show it');
+  ok((await page.locator('main form input:visible, main form select:visible, main form textarea:visible').count()) === 3, 'with three things to check, and the rest under More details');
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-add.png', fullPage: true });
-  ok(await page.inputValue('form input[maxlength="40"]') === 'NewApp', 'and fills the name');
-  ok(await page.inputValue('form input[pattern]') === 'newapp', 'and the link name');
+  await page.waitForFunction(() => document.querySelector('.preview .ico img')?.naturalWidth > 0);
+  ok(!(await page.$('#noIcon')) && await page.evaluate(() => document.querySelector('[data-k=description]').value) === 'Track fees for every pupil. Prints receipts too.' && await page.inputValue('[data-k=category]') === 'business', 'its own icon, description and kind are filled in too');
+  await page.fill('#appName', 'NewApp Fees');
+  ok(/NewApp Fees/.test(await page.textContent('.preview')) && /Add NewApp Fees/.test(await page.textContent('form button[type=submit]')), 'the card and the button follow what you type');
+  await page.fill('#appName', 'NewApp');
   await page.click('form button[type=submit]');
   await page.waitForSelector('.apps .app');
   const saved = db.calls.find((c) => c.startsWith('lx_save_app:'));
-  ok(saved && /"id":"newapp"/.test(saved) && /"listed":true/.test(saved) && /"version_source":"file"/.test(saved), 'Add saves the app, shown in the launcher', saved);
+  ok(saved && /"id":"newapp"/.test(saved) && /"listed":true/.test(saved) && /"version_source":"file"/.test(saved) && /"github_repo":"Zilentzoul\/newapp"/.test(saved) && /"mirror_url":"https:\/\/newapp.pages.dev"/.test(saved), 'one button adds it, shown in the launcher, with its second address', saved);
   ok(db.calls.some((c) => c === 'lx_check_now:{"p_app":"newapp"}'), 'and asks for its version straight away');
 
-  // an app with no version file: the request to give its Claude
   await page.click('text=Add an app');
-  await page.fill('.lookup input', 'https://noversion.example.org');
-  await page.click('text=Look it up');
-  await page.waitForSelector('.ask');
-  ok(/assets\/version\.json/.test(await page.textContent('.ask')) && await page.inputValue('form select:nth-of-type(1)') !== null, 'an app with no version file gets the request to give the Claude that built it');
-  ok(!/manifest|endpoint|JSON|RPC/i.test((await page.textContent('main')).replace(/assets\/version\.json|\{"version".*\}/g, '')), 'the screen uses no developer words');
+  await page.waitForSelector('.projects li');
+  ok(/Added/.test(await page.textContent('.projects li:has-text("newapp")')) && !(await page.$('button[aria-label="Choose newapp"]')), 'a project already in the launcher says Added');
+  await page.click('button[aria-label="Choose vox-site"]');
+  await page.waitForFunction(() => /already in/.test(document.querySelector('main').textContent));
+  ok(/VoxPulse is already in LetxCode Apps/.test(await page.textContent('main')) && !(await page.$('main form')), 'a project whose app is already there is not added twice');
+  await page.click('text=Choose another project');
+  await page.click('button[aria-label="Choose homepage-app"]');
+  await page.waitForSelector('.preview');
+  ok(db.calls.includes('probe:https://homepage.example.org'), 'the address you set on the project itself comes first');
+  await page.click('text=Choose another project');
+  await page.click('button[aria-label="Choose lovetoread"]');
+  await page.waitForSelector('.preview');
+  ok(db.calls.includes('probe:https://lovetoread.netlify.app') && !db.calls.includes('probe:https://ffasante.netlify.app'), 'an address in its description page is used only when it carries the project\u2019s own name');
+
+  // no address anywhere: one question
+  await page.click('text=Choose another project');
+  await page.click('button[aria-label="Choose offline-app"]');
+  await page.waitForSelector('#appLink');
+  ok(/Where does offline-app open\?/.test(await page.textContent('main')), 'when no address is found, one plain question is asked');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-add-ask.png', fullPage: true });
+  await page.fill('#appLink', 'offline.example.org');
+  await page.click('text=Continue');
+  await page.waitForFunction(() => /did not answer/.test(document.querySelector('main .err')?.textContent || ''));
+  ok(db.calls.includes('probe:https://offline.example.org') && await page.inputValue('#appLink') === 'offline.example.org', 'an address without https:// is understood, and a wrong one keeps what you typed');
+  await page.fill('#appLink', 'https://noversion.example.org');
+  await page.click('text=Continue');
+  await page.waitForSelector('.preview');
+  ok(/offline-app/.test(await page.evaluate(() => document.querySelector('[data-k=github_repo]').value)), 'and the project is still remembered');
+  ok(/opens fine from the launcher/.test(await page.textContent('main')) && !/assets\/version\.json/.test(await page.evaluate(() => document.querySelector('main').innerText)), 'an app with no version file is told so calmly, and the request for its Claude stays folded away');
+  ok(/No icon was found/.test(await page.textContent('#noIcon')), 'an app with no icon anywhere says so');
+  await page.click('text=How to show its updates');
+  ok(/assets\/version\.json/.test(await page.textContent('.ask')), 'one tap shows the request to copy');
+
+  await page.click('text=Choose another project');
+  await page.click('button[aria-label="Choose released"]');
+  await page.waitForSelector('.preview');
+  ok(/2\.0\.1/.test(await page.textContent('.preview')) && await page.evaluate(() => document.querySelector('[data-k=version_source]').value) === 'github', 'with no version file, its GitHub releases are followed instead');
+
+  // the other way in: a link
+  await page.click('text=Choose another project');
+  await page.click('text=Use a link instead');
+  await page.fill('#appLink', 'https://inside.example.org');
+  await page.click('text=Continue');
+  await page.waitForFunction(() => /private or local network/.test(document.querySelector('main .err')?.textContent || ''));
+  ok(await page.isVisible('text=Fill it in myself'), 'a refused link shows the plain reason and a way to go on');
+  await page.click('text=Fill it in myself');
+  await page.waitForSelector('#appName');
+  await page.fill('#appName', 'By hand'); await page.click('summary:has-text("More details")'); await page.fill('[data-k=open_url]', '');
+  await page.evaluate(() => { document.querySelector('main details.more').open = false; });
+  await page.click('form button[type=submit]');
+  ok(/address/.test(await page.textContent('main form .err')) && await page.evaluate(() => document.querySelector('main details.more').open), 'a mistake under More details opens it and says what is wrong');
   await page.click('text=Back to the apps');
+
+  // second addresses, and apps that share a host
+  await page.click('text=Add an app');
+  const second = () => page.evaluate(() => document.querySelector('[data-k=mirror_url]').value);
+  await page.click('button[aria-label="Choose half"]'); await page.waitForSelector('.preview');
+  ok(/half\.pages\.dev/.test(await page.evaluate(() => document.querySelector('[data-k=open_url]').value)) && await second() === '', 'an address that did not open is never kept as the second one', await second());
+  await page.click('text=Choose another project');
+  await page.click('button[aria-label="Choose twin"]'); await page.waitForSelector('.preview');
+  ok(await second() === '', 'nor is one that opens a different app', await second());
+  db.apps.push({ id: 'vox-pages', name: 'Vox pages', tagline: '', colour: '#123456', icon_url: null, open_url: 'https://zilentzoul.github.io/vox/', listed: true, removed_at: null, position: 60, version_source: 'none', checks: [], stars_n: 0, pending: 0 });
+  await page.reload(); await page.waitForSelector('.apps .app');
+  await page.click('text=Add an app'); await page.click('button[aria-label="Choose pages-one"]');
+  await page.waitForSelector('main form');
+  ok(/Add Pages one/.test(await page.textContent('main form')), 'two apps on the same host with different addresses can both be added');
+  await page.fill('#appName', 'Slow one');
+  await page.click('summary:has-text("More details")'); await page.fill('[data-k=github_repo]', 'not a project');
+  await page.click('main form button[type=submit]');
+  ok(/owner\/name/.test(await page.textContent('main form .err')), 'a mistyped GitHub project is said, not dropped silently');
+  await page.fill('[data-k=github_repo]', 'Zilentzoul/pages-one');
+  db.slowSave = true;
+  await page.click('main form button[type=submit]');
+  await page.click('text=Back to the apps'); await page.click('button[aria-label="Edit TimeMaster"]');
+  await page.fill('#appName', 'Still typing'); await page.waitForTimeout(1300);
+  ok(await page.$('#appName') && await page.inputValue('#appName') === 'Still typing', 'a slow save that finishes later never closes another app you are typing in');
+  db.slowSave = false;
+  await page.click('text=Back to the apps'); await page.waitForSelector('.apps .app');
+
+  await page.click('text=Add an app'); await page.click('button[aria-label="Choose moves-on"]');
+  await page.waitForFunction(() => /already in/.test(document.querySelector('main').textContent));
+  ok(/TimeMaster is already in/.test(await page.textContent('main')), 'an app whose address moves on to its sign-in page is still recognised');
+  await page.click('text=Back to the apps'); await page.waitForSelector('.apps .app');
+  // an app removed before is brought back, not added again
+  Object.assign(db.apps.find((a) => a.id === 'voxpulse'), { removed_at: new Date().toISOString(), listed: false, github_repo: 'Zilentzoul/vox-site' });
+  await page.reload(); await page.waitForSelector('.apps .app');
+  await page.click('text=Add an app'); await page.click('button[aria-label="Choose vox-site"]');
+  await page.click('text=Bring VoxPulse back');
+  await page.waitForFunction(() => document.querySelector('#confirm').open); await page.click('#cfYes');
+  await page.waitForFunction(() => /VoxPulse is shown/.test(document.querySelector('#toast').textContent) && document.querySelectorAll('.apps .app').length > 1);
+  ok(db.apps.filter((a) => a.name === 'VoxPulse').length === 1 && !db.apps.find((a) => a.id === 'voxpulse').removed_at, 'a project whose app was removed before is brought back instead of added again');
+
+  // GitHub busy or away
+  db.githubBusy = true;
+  await page.reload(); await page.waitForSelector('.apps .app');
+  await page.click('text=Add an app');
+  await page.waitForFunction(() => /GitHub/.test(document.querySelector('main .err')?.textContent || ''));
+  ok(/25 min/.test(await page.textContent('main .err')) && await page.isVisible('text=Use a link instead'), 'when GitHub has answered too often it says when to try again, and a link still works', await page.textContent('main .err'));
+  db.githubBusy = false;
+  await page.click('main button:has-text("Try again")'); await page.waitForSelector('.projects li');
+  db.githubBusy = true;
+  await page.click('button[aria-label="Choose homepage-app"]');
+  await page.waitForSelector('.preview');
+  ok(true, 'an address already known is used even while GitHub refuses more questions');
+  db.githubBusy = false; await page.reload(); await page.waitForSelector('.apps .app');
+  db.githubDown = true;
+  await page.click('text=Add an app');
+  await page.waitForSelector('main button:has-text("Try again")');
+  await page.waitForFunction(() => /could not be reached/.test(document.querySelector('main .err')?.textContent || ''));
+  db.githubDown = false; db.slowGithub = true;
+  await page.click('main button:has-text("Try again")');
+  await page.waitForSelector('.projects li');
+  await page.click('button[aria-label="Choose noversion"]');
+  ok(/Looking/.test(await page.textContent('main')), 'while it looks, it says so');
+  await page.click('#nav button[data-view=activity]');
+  await page.waitForTimeout(1300);
+  ok(await page.textContent('main h1') === 'Activity', 'a slow GitHub answer never paints over the section you moved to');
+  db.slowGithub = false;
+  db.calls.length = 0;
 
   // reviews
   await page.click('#nav button[data-view=reviews]');
@@ -216,7 +367,7 @@ console.log('Engine Room');
   await page.waitForSelector('.checks li');
   const sys = await page.textContent('.checks');
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-system.png', fullPage: true });
-  ok(/All 9 tables have row security/.test(sys) && /Every hour; last ran just now/.test(sys) && /1 app did not answer its last check/.test(sys) && /Last touched just now/.test(sys), 'System check shows security, version checks, failing apps and keep-awake', sys);
+  ok(/All 10 tables are locked/.test(sys) && /Every hour; last ran just now/.test(sys) && /1 app did not answer its last check/.test(sys) && /Last touched just now/.test(sys), 'System check shows security, version checks, failing apps and keep-awake', sys);
   await page.click('#nav button[data-view=activity]');
   await page.waitForSelector('.acts-list li');
   ok((await page.textContent('.acts-list')).includes('Saved ' + XSS) && !(await page.evaluate(() => window.__pwned)), 'Activity lists changes, as text');
@@ -249,20 +400,21 @@ console.log('Engine Room');
   // another tab added "newapp" since this list was loaded
   db.apps.push({ id: 'newapp', name: 'Theirs', tagline: '', colour: '#123456', icon_url: null, open_url: 'https://theirs.example.org', listed: true, removed_at: null, position: 30, version_source: 'none', checks: [], stars_n: 0, pending: 0 });
   await page.click('text=Add an app');
-  await page.fill('.lookup input', 'https://newapp.example.org');
-  await page.click('text=Look it up');
-  await page.waitForSelector('.found');
+  await page.click('text=Use a link instead');
+  await page.fill('#appLink', 'https://newapp.example.org');
+  await page.click('text=Continue');
+  await page.waitForSelector('.preview');
   await page.click('form button[type=submit]');
-  await page.waitForFunction(() => /is taken/.test(document.querySelector('main').textContent) || document.querySelector('.apps .app'));
-  ok(db.apps.find((a) => a.id === 'newapp').name === 'Theirs' && /is taken/.test(await page.textContent('main')), 'adding an app whose link name was taken since the list loaded is refused, and the other app is untouched');
+  await page.waitForSelector('.apps .app:has-text("NewApp")');
+  ok(db.apps.find((a) => a.id === 'newapp').name === 'Theirs' && db.apps.find((a) => a.id === 'newapp-2')?.name === 'NewApp', 'a name taken since the list loaded gets the next free one, and the other app is untouched');
   if (await page.isVisible('text=Back to the apps')) await page.click('text=Back to the apps');
   await page.waitForSelector('.apps .app');
 
   await page.click('text=Check now');
   await page.click('button[aria-label="Edit TimeMaster"]');
-  await page.fill('form input[maxlength="40"]', 'TimeMaster Pro');
+  await page.fill('#appName', 'TimeMaster Pro');
   await page.clock.runFor(70000);
-  ok(await page.isVisible('form input[maxlength="40"]') && await page.inputValue('form input[maxlength="40"]') === 'TimeMaster Pro', 'the list refreshing after Check now does not wipe an app being edited');
+  ok(await page.isVisible('#appName') && await page.inputValue('#appName') === 'TimeMaster Pro', 'the list refreshing after Check now does not wipe an app being edited');
   if (await page.isVisible('text=Back to the apps')) await page.click('text=Back to the apps');
   await page.waitForSelector('.apps .app');
 
@@ -336,18 +488,107 @@ console.log('Engine Room');
   ok(await page.inputValue('#revApp') === '' && await page.inputValue('#revSearch') === '', 'signing out clears every search and filter');
   await ctx.close();
 }
-for (const [copy, want, label] of [
-  [null, /No copy has been made yet.*LX_DB_URL.*LX_BACKUP_KEY/, 'Weekly copy: a run that made no copy is not called a copy, and the two missing settings are named'],
-  [new Date(Date.now() - 2 * 86400000).toISOString(), /Last copy 2 days ago|Last copy 48 h ago/, 'Weekly copy: a real copy shows when it was made'],
-  [new Date(Date.now() - 20 * 86400000).toISOString(), /Last copy 20 days ago.*overdue/, 'Weekly copy: a copy older than 8 days is called overdue'],
+const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
+for (const [opts, want, good, label] of [
+  [{ copy: null, saved: null }, /No copy has been made yet/, false, 'Weekly copy: none yet says so'],
+  [{ copy: daysAgo(3), saved: daysAgo(4) }, /Made by itself every Sunday; last 3 days ago\. You saved one to a computer 4 days ago/, true, 'Weekly copy: made and saved lately is green'],
+  [{ copy: daysAgo(3), saved: null }, /Save one to this computer/, false, 'Weekly copy: never saved to a computer asks for it'],
+  [{ copy: daysAgo(20), saved: daysAgo(4) }, /last 20 days ago.*overdue/, false, 'Weekly copy: older than 8 days is called overdue'],
 ]) {
-  const { ctx, page } = await open(1180, { copy });
+  const { ctx, page } = await open(1180, opts);
   await signIn(page);
   await page.waitForSelector('.apps .app');
   await page.click('#nav button[data-view=system]');
   await page.waitForSelector('.checks li');
   const row = await page.evaluate(() => { const li = [...document.querySelectorAll('.checks li')].find((x) => /Weekly copy/.test(x.textContent)); return { text: li.textContent, ok: !!li.querySelector('.dot.ok') }; });
-  ok(want.test(row.text) && row.ok === /2 days|48 h/.test(row.text), label, JSON.stringify(row));
+  ok(want.test(row.text) && row.ok === good && !/secret|LX_|GitHub/.test(row.text), label, JSON.stringify(row));
+  await ctx.close();
+}
+{ // one button saves everything to the computer
+  const { ctx, page, db } = await open(1180, { saved: null });
+  await signIn(page);
+  await page.waitForSelector('.apps .app');
+  await page.click('#nav button[data-view=system]');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('text=Save a copy to this computer')]);
+  const raw = await readFile(await dl.path(), 'utf8'), body = JSON.parse(raw);
+  ok(!raw.includes("'") && /It's great/.test(body.ratings[0].review), 'the file has no bare apostrophe, so a review can never break out of the command that puts it back');
+  ok(/^LetxCode copy \d{4}-\d\d-\d\d\.json$/.test(dl.suggestedFilename()) && body.what === 'LetxCode copy' && body.apps.length === 2 && db.calls.includes('lx_copy_data:{"p_id":5}'), 'one button saves a copy of everything to the computer', dl.suggestedFilename());
+  await page.waitForFunction(() => /You saved one to a computer just now/.test(document.querySelector('.checks')?.textContent || ''));
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-system.png', fullPage: true });
+  db.copyFails = true;
+  await page.click('text=Save a copy to this computer');
+  await page.waitForSelector('.toast.bad.show');
+  ok(await page.isEnabled('text=Save a copy to this computer'), 'a copy that fails says so and the button works again');
+  await ctx.close();
+}
+for (const w of [320, 390, 1440]) { // the banner never hides what is under it on a phone
+  const { ctx, page } = await open(w);
+  await page.route('**/engine/version.json*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ version: '9.0.0', notes: [{ version: '9.0.0', items: ['New'] }] }) }));
+  await page.reload(); await signIn(page); await page.waitForSelector('.apps .app');
+  await page.waitForSelector('#update.show'); await page.waitForTimeout(500);
+  const hidden = await page.evaluate(() => { const u = document.querySelector('#update').getBoundingClientRect();
+    return [...document.querySelectorAll('.top button:not(.hide), .nav button')].filter((b) => { const r = b.getBoundingClientRect(); return r.left < u.right && r.right > u.left && r.top < u.bottom && r.bottom > u.top; }).length; });
+  ok(hidden === 0 && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${w}px: the banner covers no button`, String(hidden));
+  ok(/new version/i.test(await page.textContent('#say')), 'and a screen reader is told');
+  await page.click('#update >> text=Later');
+  ok(await page.evaluate(() => document.activeElement?.id === 'main'), 'and the keyboard stays on the page after Later');
+  await ctx.close();
+}
+{ // the update banner
+  const live = JSON.parse(await readFile(join(DIST, 'engine/version.json'), 'utf8'));
+  const src = await readFile(join(DIST, 'engine/engine.js'), 'utf8');
+  ok(new RegExp(`const APP_VERSION = '${live.version.replaceAll('.', '\\.')}'`).test(src) && live.notes[0].version === live.version, 'the version file and the page agree on the version');
+  const { ctx, page, db, errs } = await open();
+  let next = { ...live }; let down = false;
+  await page.route('**/engine/version.json*', (r) => down ? r.abort() : r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(next) }));
+  await page.clock.install(); await page.reload();
+  await signIn(page); await page.waitForSelector('.apps .app');
+  await page.clock.runFor(6 * 60000); await page.waitForTimeout(200);
+  ok(!(await page.$('#update')), 'no banner while this is the newest version');
+  next = { version: '9.0.0', date: '2027-01-01', notes: [{ version: '9.0.0', items: ['Something new ' + XSS] }, { version: live.version, items: ['Old news'] }] };
+  await page.clock.runFor(5 * 60000 + 1000);
+  await page.waitForSelector('#update.show');
+  ok(/A new version of the Engine Room is ready/.test(await page.textContent('#update')), 'a new version drops a banner from the top within five minutes, without reloading');
+  await page.click('#update >> text=What\u2019s new');
+  const notes = await page.textContent('#update');
+  ok(notes.includes('Something new ' + XSS) && !/Old news/.test(notes) && !(await page.evaluate(() => window.__pwned)), 'What\u2019s new lists only what this page does not have, as plain text');
+  await page.clock.runFor(1000);
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/er-update.png' });
+  await page.click('#update >> text=Later');
+  await page.clock.runFor(5 * 60000); await page.waitForTimeout(150);
+  ok(!(await page.$('#update.show')), 'Later puts it away');
+  await page.clock.runFor(11 * 60000);
+  await page.waitForSelector('#update.show');
+  ok(true, 'and it asks again after 15 minutes');
+
+  // never loses typing
+  await page.click('button[aria-label="Edit TimeMaster"]');
+  await page.fill('#appName', 'Half typed');
+  await page.click('#update >> text=Refresh');
+  await page.waitForFunction(() => document.querySelector('#confirm').open);
+  ok(/not saved/.test(await page.textContent('#confirm')), 'Refresh asks first when a form has unsaved typing');
+  await page.click('#cfNo');
+  ok(await page.inputValue('#appName') === 'Half typed', 'and Keep editing keeps it');
+  await page.click('text=Back to the apps'); await page.waitForSelector('.apps .app');
+
+  down = true;
+  await page.click('#update >> text=Refresh');
+  await page.waitForSelector('.toast.bad.show');
+  ok(await page.isVisible('.apps .app'), 'with no connection, Refresh says so and nothing is lost');
+  down = false;
+  await page.click('#nav button[data-view=reviews]'); await page.waitForSelector('.rev');
+  next = { ...live };   // the page that comes back is the new one
+  await Promise.all([page.waitForEvent('load'), page.click('#refresh')]);
+  await page.waitForSelector('.rev');
+  await page.waitForFunction(() => /up to date/i.test(document.querySelector('#toast').textContent));
+  ok(!(await page.$('form.signin')) && await page.getAttribute('#nav button[data-view=reviews]', 'aria-current') === 'page', 'the Refresh button in the top bar keeps you signed in, on the same section, and says it is up to date');
+  await page.evaluate(() => localStorage.setItem('lx-engine-seen', '1.0.0')); await page.reload();
+  await page.waitForSelector('#update.show');
+  ok(new RegExp(`Updated to version ${live.version}`).test(await page.textContent('#update')), 'the first opening after an update says what changed');
+  await page.click('#update >> text=Close');
+  await page.reload(); await page.waitForSelector('.apps .app'); await page.clock.runFor(4000);
+  ok(!(await page.$('#update')), 'once');
+  ok(!errs.length, 'and none of it raises an error', errs.join(' | '));
   await ctx.close();
 }
 { // search and filters: Apps, Reviews, Activity
@@ -452,8 +693,11 @@ for (const w of [320, 390, 768, 1280, 1920]) { // every width: nothing past the 
   const { ctx, page } = await open(w);
   await signIn(page);
   await page.waitForSelector('.apps .app');
-  for (const v of ['apps', 'reviews', 'system', 'activity']) {
-    await page.click(`#nav button[data-view=${v}]`);
+  for (const v of ['apps', 'reviews', 'system', 'activity', 'choose', 'ask', 'check']) {
+    if (v === 'choose') { await page.click('#nav button[data-view=apps]'); await page.click('text=Add an app'); await page.waitForSelector('.projects li'); }
+    else if (v === 'ask') { await page.click('button[aria-label="Choose offline-app"]'); await page.waitForSelector('#appLink'); }
+    else if (v === 'check') { await page.click('text=Choose another project'); await page.click('button[aria-label="Choose noversion"]'); await page.waitForSelector('.preview'); await page.evaluate(() => document.querySelectorAll('main details').forEach((d) => { d.open = true; })); }
+    else await page.click(`#nav button[data-view=${v}]`);
     await page.waitForSelector('main h1');
     await page.waitForTimeout(150);
     if (process.env.SHOTS && (w === 390 || w === 1920) && v === 'apps') await page.screenshot({ path: `${process.env.SHOTS}/er-apps-${w}.png`, fullPage: true });
@@ -463,7 +707,8 @@ for (const w of [320, 390, 768, 1280, 1920]) { // every width: nothing past the 
       for (const e of document.querySelectorAll('main *, .top *, .nav *')) {
         const b = e.getBoundingClientRect(); if (!b.width) continue;
         if (b.right > W + 1 && getComputedStyle(e).position !== 'fixed' && !e.closest('.nav')) out.push(e.tagName + '.' + e.className);
-        if (e.matches('button, a, input, select') && (b.height < 24 || b.width < 24)) small.push(e.tagName + ':' + (e.textContent || e.name).trim().slice(0, 20));
+        const t = (e.matches('.check input') ? e.closest('label') : e).getBoundingClientRect();
+        if (e.matches('button, a, input, select, summary') && (t.height < 24 || t.width < 24)) small.push(e.tagName + ':' + (e.textContent || e.name).trim().slice(0, 20));
       }
       return { scroll: document.documentElement.scrollWidth > W + 1, out: out.slice(0, 3), small: small.slice(0, 3) };
     });

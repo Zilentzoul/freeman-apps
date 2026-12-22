@@ -13,7 +13,7 @@ const fail = (code, msg) => { throw new Error(`${code}: ${msg}`); };
 export function clean(s, max) {
   return String(s ?? '')
     .replace(/[\u0000-\u001f\u007f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, '')
-    .replace(/\s+/g, ' ').trim().slice(0, max);
+    .replace(/\s+/g, ' ').trim().slice(0, max).replace(/[\ud800-\udbff]$/, '');   // never half an emoji
 }
 
 const VERSION = /^\d{1,6}(\.\d{1,6}){0,3}$/;
@@ -106,9 +106,9 @@ async function checkHost(url, deps) {
 
 // ── Fetching ───────────────────────────────────────────────────────────────
 
-async function readCapped(res) {
+async function readCapped(res, cut = false) {
   const len = Number(res.headers.get('content-length') || 0);
-  if (len > MAX_BYTES) fail('TOO_BIG', 'A file of the app is over 256 KB, which is more than an app\'s page or details should be.');
+  if (len > MAX_BYTES && !cut) fail('TOO_BIG', 'A file of the app is over 256 KB, which is more than an app\'s page or details should be.');
   if (!res.body) return '';
   const reader = res.body.getReader();
   const parts = []; let n = 0;
@@ -116,6 +116,7 @@ async function readCapped(res) {
     const { done, value } = await reader.read();
     if (done) break;
     n += value.byteLength;
+    if (cut && n >= MAX_BYTES) { parts.push(value); try { await reader.cancel(); } catch { /* gone */ } break; }
     if (n > MAX_BYTES) { try { await reader.cancel(); } catch { /* gone */ } fail('TOO_BIG', 'A file of the app is over 256 KB, which is more than an app\'s page or details should be.'); }
     parts.push(value);
   }
@@ -125,7 +126,8 @@ async function readCapped(res) {
 }
 
 // Fetch one file: every hop https and public. Returns { status, url, text } (status 0 when there was no answer).
-async function safeGet(start, deps, accept) {
+// want 'text' refuses a file over 256 KB, 'page' reads only its first 256 KB, 'type' reads none of it, only what it is.
+async function safeGet(start, deps, accept, want = 'text') {
   let url = httpsUrl(start);
   for (let hop = 0; ; hop++) {
     await checkHost(url, deps);
@@ -145,7 +147,11 @@ async function safeGet(start, deps, accept) {
       url = httpsUrl(new URL(res.headers.get('location'), url).href);
       continue;
     }
-    const text = await readCapped(res);
+    if (want === 'type') {
+      try { await res.body?.cancel(); } catch { /* fine */ }
+      return { status: res.status, url: url.href, text: '', type: String(res.headers.get('content-type') || '').toLowerCase() };
+    }
+    const text = await readCapped(res, want === 'page');
     return { status: res.status, url: url.href, text };
   }
 }
@@ -165,12 +171,18 @@ function decode(s) {
 }
 function readPage(html) {
   const head = html.slice(0, 200000);
-  const out = {};
-  const t = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(head);
+  const out = { icons: [] };
+  const t = /<title(?:\s[^<>]{0,200})?>([^<]{1,1000})/i.exec(head);
   if (t) out.title = decode(t[1]);
-  for (const tag of head.match(/<(meta|link)\b[^>]*>/gi) || []) {
+  for (const tag of head.match(/<(meta|link)\b[^<>]{0,3000}>/gi) || []) {
     const name = (attr(tag, 'name') || '').toLowerCase(), rel = (attr(tag, 'rel') || '').toLowerCase();
     if (name === 'description' && out.description == null) out.description = decode(attr(tag, 'content') || '');
+    const prop = (attr(tag, 'property') || '').toLowerCase();
+    if ((prop === 'og:site_name' || name === 'application-name') && !out.site) out.site = decode(attr(tag, 'content') || '');
+    if (prop === 'og:description' && !out.ogDescription) out.ogDescription = decode(attr(tag, 'content') || '');
+    if (/^<link/i.test(tag) && /(^|\s)(icon|apple-touch-icon|apple-touch-icon-precomposed)(\s|$)/.test(rel) && out.icons.length < 50) {
+      out.icons.push({ src: decode(attr(tag, 'href') || ''), sizes: attr(tag, 'sizes') || '', type: attr(tag, 'type') || '', touch: /apple-touch/.test(rel) });
+    }
     if (name === 'theme-color' && out.colour == null) out.colour = attr(tag, 'content');
     if (rel.split(/\s+/).includes('manifest') && out.manifest == null) out.manifest = attr(tag, 'href');
   }
@@ -184,21 +196,62 @@ function colour(c) {
   return null;
 }
 
-// The largest square icon of at least 192 pixels, as a secure address.
-function bestIcon(icons, base) {
-  let best = null, size = 0;
-  for (const ic of Array.isArray(icons) ? icons.slice(0, 50) : []) {
-    if (!ic || typeof ic.src !== 'string') continue;
-    for (const s of String(ic.sizes || '').toLowerCase().split(/\s+/)) {
-      const m = /^(\d+)x(\d+)$/.exec(s);
-      if (!m || m[1] !== m[2] || Number(m[1]) < 192 || Number(m[1]) <= size) continue;
-      let u; try { u = new URL(ic.src, base); } catch { continue; }
-      if (u.protocol !== 'https:') continue;
-      best = u.href; size = Number(m[1]);
+// Every icon the app offers, best first: a large one from its install details (192 pixels or more), a drawing (SVG),
+// the phone icon, then the largest favicon, and last the /favicon.ico every browser asks for.
+function iconsOf(manIcons, manBase, linked, base) {
+  const all = [];
+  const add = (src, at, sizes, type, kind, purpose = '') => {
+    if (typeof src !== 'string' || !src) return;
+    let u; try { u = new URL(src, at); } catch { return; }
+    if (u.protocol !== 'https:') return;
+    const svg = /svg/i.test(String(type || '')) || /\.svg$/i.test(u.pathname);
+    let size = 0;
+    for (const s of String(sizes || '').toLowerCase().split(/\s+/)) {
+      const m = /^(\d{1,5})x(\d{1,5})$/.exec(s);
+      if (m && m[1] !== m[2]) return;            // a wide picture is not an icon
+      if (m) size = Math.max(size, Number(m[1]));
     }
-  }
-  return best;
+    const uses = String(purpose || 'any').toLowerCase().split(/\s+/);
+    if (!uses.includes('any') && !uses.includes('maskable')) return;   // a one-colour shape for status bars
+    const rank = !uses.includes('any') ? 2 : !svg && kind === 'manifest' && size >= 192 ? 5 : svg ? 4 : kind === 'touch' ? 3 : kind === 'last' ? 0 : 1;
+    all.push({ url: u.href, rank, size });
+  };
+  for (const ic of Array.isArray(manIcons) ? manIcons.slice(0, 50) : []) if (ic && typeof ic === 'object') add(ic.src, manBase, ic.sizes, ic.type, 'manifest', ic.purpose);
+  for (const ic of linked) add(ic.src, base, ic.sizes, ic.type, ic.touch ? 'touch' : 'link');
+  // on a site shared by many projects, only the project's own
+  add(base.hostname.endsWith('.github.io') ? 'favicon.ico' : '/favicon.ico', base, '', '', 'last');
+  all.sort((x, y) => y.rank - x.rank || y.size - x.size);
+  return [...new Set(all.map((x) => x.url))].slice(0, 6);
 }
+// The first of them that is there and really is a picture (some sites answer a missing file with a page).
+async function realIcon(urls, deps) {
+  const got = await Promise.all(urls.map(async (u) => {
+    try { const r = await safeGet(u, deps, 'image/*', 'type'); return r.status === 200 && (r.type.startsWith('image/') || (/^(application\/octet-stream)?$/.test(r.type) && /\.ico$/i.test(new URL(r.url).pathname))); } catch { return false; }
+  }));
+  return urls.find((_, i) => got[i]) ?? null;
+}
+
+// "TimeMaster — School timetables" is a name and a short line.
+function split(title) {
+  const t = clean(title, 300), m = /\s[-–—|·•]\s/.exec(t);
+  if (!m) return [t, ''];
+  const a = t.slice(0, m.index), b = t.slice(m.index + 3);
+  return /^(home|home ?page|welcome|index|log ?in|sign ?in|dashboard)$/i.test(a) ? [b, ''] : [a, b];
+}
+// One line for a card: the first sentence if it fits, else as many whole words as do.
+function oneLine(text, max) {
+  const t = clean(text, 600);
+  if (t.length <= max) return t;
+  const first = /^.+?[.!?](?=\s)/.exec(t)?.[0];
+  if (first && first.length <= max) return first;
+  return t.slice(0, max - 1).replace(/\s+\S*$/, '').replace(/[\ud800-\udbff]$/, '').replace(/[\s,;:.-]+$/, '') + '…';
+}
+const KINDS = [
+  ['school', /\b(schools?|class(es|room)?|teachers?|students?|pupils?|lessons?|timetables?|exams?|education|learn(ing|ers?)?)\b/i],
+  ['business', /\b(business(es)?|shops?|sales|invoices?|customers?|payroll|accounts|loans?|finance|clients?)\b/i],
+  ['tools', /\b(utilit(y|ies)|tools?|calculator|converter|notes|productivity)\b/i],
+];
+function kindOf(...words) { const t = clean(words.flat().join(' '), 2000); return KINDS.find(([, re]) => re.test(t))?.[0] ?? null; }
 
 function notesFrom(list) {
   const out = [];
@@ -246,7 +299,7 @@ export async function probe(input, deps) {
   }
 
   const found = [];
-  const page = await safeGet(start.href, deps, 'text/html');
+  const page = await safeGet(start.href, deps, 'text/html', 'page');
   if (page.status !== 200) fail('UNREACHABLE', page.status ? `The app's page answered ${page.status}. Check the link.` : 'The app\'s page did not answer. Check the link.');
   found.push('page');
   const base = new URL(page.url);
@@ -262,11 +315,15 @@ export async function probe(input, deps) {
     }
   }
 
-  const name = clean(man?.name || man?.short_name || info.title || base.hostname, 40);
-  const tagline = clean(man?.description || info.description || '', 90);
+  const [titleName, titleRest] = split(info.title || '');
+  const [manName, manRest] = split(man?.name || man?.short_name || '');
+  const name = clean(manName || info.site || titleName || base.hostname, 40);
+  const description = clean(man?.description || info.description || info.ogDescription || manRest || titleRest, 600);
+  const tagline = oneLine(description, 90);
+  const category = kindOf(Array.isArray(man?.categories) ? man.categories.slice(0, 20).map(String) : [], name, description, titleRest);
   const col = colour(man?.theme_color) || colour(info.colour);
   if (col) found.push('colour');
-  const icon = man ? bestIcon(man.icons, man && info.manifest ? new URL(info.manifest, base) : base) : null;
+  const icon = await realIcon(iconsOf(man?.icons, info.manifest && man ? new URL(info.manifest, base) : base, info.icons, base), deps);
   if (icon) found.push('icon');
 
   let version = null, version_url = null, notes = [];
@@ -281,7 +338,7 @@ export async function probe(input, deps) {
   }
 
   return {
-    name, tagline, colour: col, icon_url: icon, open_url: base.href,
+    name, tagline, description, category, colour: col, icon_url: icon, open_url: base.href,
     version_source: version ? 'file' : 'none', version_url, github_repo: null,
     version, notes, found,
   };

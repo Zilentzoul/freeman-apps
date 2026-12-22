@@ -3,6 +3,7 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
+  const APP_VERSION = '1.1.0';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   const sb = window.supabase.createClient(C.url, C.key, {
     auth: { persistSession: true, autoRefreshToken: true, storageKey: 'lx-engine-auth' },
@@ -78,8 +79,8 @@
   const starText = (n) => '★'.repeat(Math.round(n || 0)) + '☆'.repeat(5 - Math.round(n || 0));
   const firstWords = (t, n = 8) => { const w = String(t || '').split(/\s+/).filter(Boolean); return w.slice(0, n).join(' ') + (w.length > n ? '…' : ''); };
 
-  function confirmBox({ title, text, more = '', yes, danger = false }) {
-    const d = $('#confirm');
+  function confirmBox({ title, text, more = '', yes, no = 'Cancel', danger = false }) {
+    const d = $('#confirm'); $('#cfNo').textContent = no;
     $('#cfTitle').textContent = title; $('#cfText').textContent = text; $('#cfMore').textContent = more;
     $('#cfMore').classList.toggle('hide', !more);
     const y = $('#cfYes'); y.textContent = yes; y.className = 'btn ' + (danger ? 'danger' : 'white');
@@ -93,6 +94,7 @@
   const LAST = 'lx-engine-last';
   const stored = () => { try { return Number(localStorage.getItem(LAST)) || 0; } catch { return 0; } };
   let session = null, lastUse = Date.now(), view = 'apps';
+  let dirty = false;   // something typed in an app's form that is not saved
   function touch() {
     lastUse = Date.now();
     try { if (lastUse - stored() > 15000) localStorage.setItem(LAST, String(lastUse)); } catch { /* private mode: this page only */ }
@@ -101,7 +103,7 @@
     const d = $('#confirm'); if (d.open) d.close();
     try { await sb.auth.signOut({ scope: 'local' }); } catch { /* signed out anyway */ }
     try { localStorage.removeItem(LAST); } catch { /* fine */ }
-    appQuery = ''; appFilter = 'all'; actQuery = ''; actKind = 'all'; actPage = 0; clearReviews(); revTab = 'pending'; apps = []; view = 'apps';
+    appQuery = ''; appFilter = 'all'; actQuery = ''; actKind = 'all'; actPage = 0; clearReviews(); revTab = 'pending'; apps = []; view = 'apps'; dirty = false;
     session = null; showSignIn(msg);
   }
   ['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => { if (session) touch(); }, { passive: true }));
@@ -185,8 +187,9 @@
   $('#signout').addEventListener('click', () => signOut('You are signed out.'));
   $('#nav').addEventListener('click', (e) => { const b = e.target.closest('button[data-view]'); if (b) go(b.dataset.view); });
 
+  main.addEventListener('input', (e) => { if (view === 'edit' && e.target.id !== 'projSearch') dirty = true; });
   function go(v, arg) {
-    view = v;
+    view = v; dirty = false;
     const here = v === 'edit' ? 'apps' : v;
     for (const b of document.querySelectorAll('#nav button')) {
       if (b.dataset.view === here) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -251,7 +254,7 @@
       liveShown.forEach((a) => list.append(appRow(a, narrowed ? -1 : live.indexOf(a), narrowed ? [] : live)));
       const clear = el('button', { class: 'linkish', type: 'button', text: 'Clear the search', onclick: () => { appQuery = ''; appFilter = 'all'; search.value = ''; paint(); search.focus(); } });
       box.replaceChildren(...[
-        !apps.length ? el('p', { class: 'empty', text: 'No apps yet. Add the first one with its link.' }) : null,
+        !apps.length ? el('p', { class: 'empty', text: 'No apps yet. Press Add an app to choose the first one.' }) : null,
         apps.length && !shown.length ? el('p', { class: 'empty' }, q ? `No apps match \u201c${appQuery.trim()}\u201d. ` : `${NONE[appFilter]} `, clear) : null,
         narrowed && liveShown.length ? el('p', { class: 'hint' }, clear, ' to change the order of the apps.') : null,
         liveShown.length ? list : null,
@@ -343,131 +346,276 @@
   }
 
   // ── Add or edit an app ──────────────────────────────────────────────────────────────────────────
-  const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  // Adding is three small steps: choose a GitHub project (or give a link), look at the card, press one button.
+  // Everything the launcher needs beyond the name, the short line and the kind is filled in and kept under More details.
+  const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
   const ASK = 'Publish assets/version.json with version, built and notes, like TimeMaster\u2019s: {"version":"1.0.0","built":"2026-12-22","notes":[{"version":"1.0.0","items":["What changed, in plain words"]}]}. Update it with every release.';
+  const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ''; } };
+  const letters = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  // The same app is the same address: the site and the page on it, as several apps can share one site.
+  const placeOf = (u) => { try { const x = new URL(u); return x.hostname.toLowerCase() + x.pathname.replace(/index\.html$/, '').replace(/\/+$/, ''); } catch { return ''; } };
+  const appAt = (...urls) => { const h = urls.map(placeOf).filter(Boolean); return apps.find((a) => [a.open_url, a.mirror_url].some((u) => u && h.includes(placeOf(u)))); };
+  // A link name nobody uses yet, made from the app's name.
+  function freeId(name) {
+    let base = slug(name); if (base.length < 3) base = `${base || 'my'}-app`;
+    let id = base;
+    for (let n = 2; apps.some((a) => a.id === id); n++) id = `${base.slice(0, 40 - String(n).length - 1)}-${n}`;
+    return id;
+  }
 
-  function showEdit(a) {
-    const editing = !!a;
-    const f = {};
-    const field = (key, label, input, help) => { f[key] = input; return el('label', { class: 'f' }, el('span', { text: label }), input, help ? el('small', { text: help }) : null); };
-    const linkIn = el('input', { type: 'url', placeholder: 'https://newapp.netlify.app', inputmode: 'url', autocomplete: 'off' });
-    const lookBtn = el('button', { class: 'btn white', type: 'button', text: 'Look it up' });
-    const lookErr = el('p', { class: 'err', role: 'alert' });
-    const found = el('div', { class: 'hide' });
-
-    const form = el('form', { novalidate: true },
-      el('div', { class: 'cols' },
-        field('name', 'Name', el('input', { type: 'text', maxlength: 40, required: true })),
-        field('id', 'Link name', el('input', { type: 'text', maxlength: 40, pattern: '[a-z0-9-]{3,40}', disabled: editing || null }),
-          editing ? 'It cannot change once added: launchers know the app by it.' : 'Small letters, numbers and dashes, like newapp. It cannot change later.'),
-      ),
-      field('tagline', 'Short line', el('input', { type: 'text', maxlength: 90 }), 'Shown under the name on every card. Up to 90 characters.'),
-      field('description', 'About the app (optional)', el('textarea', { maxlength: 600 })),
-      el('div', { class: 'cols' },
-        field('category', 'Category', el('select', {}, el('option', { value: 'school', text: 'School' }), el('option', { value: 'business', text: 'Business' }), el('option', { value: 'tools', text: 'Tools' }))),
-        el('label', { class: 'f' }, el('span', { text: 'Colour' }), el('div', { class: 'row' }, (f.colour = el('input', { type: 'color', value: '#3b4fd8' })), el('small', { text: 'A thin edge on its card, and its letter when it has no icon.' }))),
-      ),
-      field('open_url', 'The app\u2019s address', el('input', { type: 'url', required: true, placeholder: 'https://' })),
-      field('mirror_url', 'Second address (optional)', el('input', { type: 'url', placeholder: 'https://' }), 'Used if the first one is down, as TimeMaster has on Cloudflare.'),
-      field('icon_url', 'Icon address (optional)', el('input', { type: 'url', placeholder: 'https://' }), 'A square picture of at least 192 pixels. Found for you by Look it up.'),
-      field('version_source', 'Updates', el('select', {},
-        el('option', { value: 'file', text: 'From its version file' }), el('option', { value: 'github', text: 'From its GitHub releases' }), el('option', { value: 'none', text: 'Not followed' }))),
-      field('version_url', 'Version file address', el('input', { type: 'url', placeholder: 'https://…/assets/version.json' })),
-      field('github_repo', 'GitHub project', el('input', { type: 'text', placeholder: 'owner/name' })),
-      editing ? null : el('label', { class: 'check' }, (f.listed = el('input', { type: 'checkbox', checked: true })), el('span', { text: 'Show it in the launcher now' })),
-    );
-    const saveErr = el('p', { class: 'err', role: 'alert' });
-    const save = el('button', { class: 'btn gold', type: 'submit', text: editing ? 'Save changes' : 'Add the app' });
-    form.append(saveErr, el('div', { class: 'row end' }, el('button', { class: 'btn ghost', type: 'button', text: 'Cancel', onclick: () => go('apps') }), save));
-
-    const srcRows = () => {
-      f.version_url.closest('label').classList.toggle('hide', f.version_source.value !== 'file');
-      f.github_repo.closest('label').classList.toggle('hide', f.version_source.value !== 'github');
-    };
-    f.version_source.addEventListener('change', srcRows);
-    let idTouched = editing;
-    f.id.addEventListener('input', () => { idTouched = true; });
-    f.name.addEventListener('input', () => { if (!idTouched) f.id.value = slug(f.name.value); save.textContent = editing ? 'Save changes' : `Add ${f.name.value.trim() || 'the app'}`; });
-
-    const fill = (d) => {
-      for (const k of ['name', 'tagline', 'description', 'open_url', 'mirror_url', 'icon_url', 'version_url', 'github_repo']) if (d[k] != null && (!editing || k !== 'id')) f[k].value = d[k] || '';
-      if (d.category) f.category.value = d.category;
-      if (/^#[0-9a-f]{6}$/i.test(d.colour || '')) f.colour.value = d.colour.toLowerCase();
-      f.version_source.value = d.version_source || 'none';
-      if (!editing && d.name && !idTouched) f.id.value = slug(d.name);
-      save.textContent = editing ? 'Save changes' : `Add ${f.name.value.trim() || 'the app'}`;
-      srcRows();
-    };
-    if (editing) { fill(a); f.id.value = a.id; } else { f.version_source.value = 'file'; srcRows(); }
-
-    lookBtn.addEventListener('click', () => busy(lookBtn, async () => {
-      lookErr.textContent = ''; found.className = 'hide';
-      const u = linkIn.value.trim();
-      if (!/^https:\/\//i.test(u)) { lookErr.textContent = 'Paste the app\u2019s link, starting with https://.'; return; }
-      lookBtn.textContent = 'Looking…';
-      try {
-        const { data: s } = await sb.auth.getSession();
-        if (!s.session) return signOut('Your sign-in has ended. Sign in again.');
-        const r = await fetch(`${C.url}/functions/v1/lx-probe`, { method: 'POST',
-          headers: { Authorization: `Bearer ${s.session.access_token}`, apikey: C.key, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: u }) });
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) {
-          if (r.status === 401) return signOut('Your sign-in has ended. Sign in again.');
-          lookErr.textContent = plain(d.error || '') + ' You can still fill in the details by hand.'; return;
-        }
-        fill(d); showFound(d);
-      } catch (e) { lookErr.textContent = plain(e) + ' You can still fill in the details by hand.'; }
-    }));
-    function showFound(d) {
-      const has = (k) => (d.found || []).includes(k);
-      const parts = [has('page') ? 'its page' : null, has('manifest') ? 'its app details' : null, has('icon') ? 'its icon' : null, has('colour') ? 'its colour' : null].filter(Boolean);
-      found.replaceChildren(
-        el('div', { class: 'found' }, iconOf({ name: d.name, colour: d.colour, icon_url: d.icon_url }),
-          el('div', { class: 'meta' }, el('b', { text: d.name || 'Untitled' }), el('span', { text: d.tagline || 'No short line found' }))),
-        el('p', { class: 'muted', style: { 'margin-top': '8px', 'font-size': '13px' }, text: parts.length ? `Found ${parts.join(', ')}. Check the details below, then add it.` : 'Found the page. Check the details below, then add it.' }),
-        d.version
-          ? el('p', { class: 'vstate ok', text: d.version_source === 'github' ? `Updates: its latest GitHub release is ${d.version}.` : `Updates: found its version file, at ${d.version}.` })
-          : el('div', {}, el('p', { class: 'vstate warn', text: 'No version file found. Updates will not show in the launcher until the app has one.' }),
-            el('div', { class: 'ask' }, el('p', { text: 'Ask the Claude that built it:' }), el('p', { text: ASK, style: { margin: '6px 0' } }),
-              el('button', { class: 'btn sm', type: 'button', text: 'Copy the request', onclick: async (e) => { try { await navigator.clipboard.writeText(ASK); e.currentTarget.textContent = 'Copied'; } catch { toast('Select the text and copy it.', true); } } }))),
-      );
-      found.className = '';
-      if (!d.version) f.version_source.value = 'none', srcRows();
+  // GitHub, read without signing in: only what anyone can see on github.com.
+  async function github(path, asText = false) {
+    let r;
+    try { r = await fetch(`https://api.github.com/${path}`, { headers: { Accept: asText ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' } }); }
+    catch { throw new Error('GITHUB: GitHub could not be reached. Check the connection and try again.'); }
+    if (r.status === 429 || (r.status === 403 && r.headers.get('x-ratelimit-remaining') === '0')) {
+      const min = Math.max(1, Math.ceil((Number(r.headers.get('x-ratelimit-reset')) * 1000 - Date.now()) / 60000)) || 60;
+      throw new Error(`GITHUB: GitHub has been asked too many times this hour. Try again in ${min} min, or use a link instead.`);
     }
+    if (!r.ok) return null;
+    return asText ? r.text() : r.json();
+  }
+  let projects = null, projectsAt = 0;
+  async function loadProjects() {
+    if (projects && Date.now() - projectsAt < 120000) return projects;   // a new project shows within two minutes
+    let lists;
+    try { lists = await Promise.all(C.githubOwners.map((o) => github(`users/${o}/repos?per_page=100&sort=pushed`))); }
+    catch (e) { if (projects) return projects; throw e; }   // the list from a few minutes ago is better than none
+    if (lists.every((l) => !l)) throw new Error('GITHUB: GitHub did not give the list just now. Try again in a moment, or use a link instead.');
+    projects = lists.flatMap((l) => l || []).filter((p) => !p.fork && !p.archived && p.full_name !== C.repo && !p.name.startsWith('.'))
+      .sort((a, b) => new Date(b.pushed_at) - new Date(a.pushed_at));
+    projectsAt = Date.now(); return projects;
+  }
+  // Where a project is online: the address set on it, then where Netlify or Cloudflare says it put it, then an address
+  // in its description page that carries the project's own name.
+  const hostedAt = (runs) => {
+    const netlify = [], pages = [];
+    for (const k of runs?.check_runs || []) {
+      const by = k.app?.slug, link = String(k.details_url || '');
+      if (by === 'netlify') netlify.push(/\/(?:projects|sites)\/([a-z0-9-]+)/.exec(link)?.[1]);
+      if (by === 'cloudflare-workers-and-pages') pages.push(/([a-z0-9-]+)\.pages\.dev/.exec(k.output?.summary || '')?.[1]);
+    }
+    return [...netlify.filter(Boolean).map((s) => `https://${s}.netlify.app`), ...pages.filter(Boolean).map((s) => `https://${s}.pages.dev`)];
+  };
+  async function addressesOf(p) {
+    const out = [];
+    if (/^https:\/\//i.test(p.homepage || '')) out.push(p.homepage);
+    if (p.has_pages) out.push(`https://${p.owner.login.toLowerCase()}.github.io/${p.name}/`);
+    try { out.push(...hostedAt(await github(`repos/${p.full_name}/commits/HEAD/check-runs?per_page=100`))); }
+    catch (e) { if (!out.length) throw e; }
+    if (!out.length) {
+      const last = (await github(`repos/${p.full_name}/pulls?state=all&per_page=1`))?.[0];
+      if (last?.head?.sha) out.push(...hostedAt(await github(`repos/${p.full_name}/commits/${last.head.sha}/check-runs?per_page=100`)));
+    }
+    if (!out.length) {
+      const words = await github(`repos/${p.full_name}/readme`, true) || '';
+      for (const [u, site] of words.matchAll(/https:\/\/([a-z0-9-]+)\.(?:netlify\.app|pages\.dev|vercel\.app)/g)) if (letters(site) === letters(p.name)) out.push(u);
+    }
+    return [...new Set(out)];
+  }
+  // The page's own details: its name, short line, colour, icon and version file.
+  async function probe(url) {
+    const { data: s } = await sb.auth.getSession();
+    if (!s.session) { await signOut('Your sign-in has ended. Sign in again.'); throw new Error('SIGNED_OUT: Your sign-in has ended.'); }
+    const r = await fetch(`${C.url}/functions/v1/lx-probe`, { method: 'POST',
+      headers: { Authorization: `Bearer ${s.session.access_token}`, apikey: C.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 401) { await signOut('Your sign-in has ended. Sign in again.'); throw new Error('SIGNED_OUT: Your sign-in has ended.'); }
+    if (!r.ok) throw new Error(d.error || '');
+    return d;
+  }
+  async function withRelease(d, p) {
+    if (d.version || !p) return d;
+    const v = /^v?(\d+(?:\.\d+){0,3})$/.exec((await github(`repos/${p.full_name}/releases/latest`).catch(() => null))?.tag_name || '')?.[1];
+    return v ? { ...d, version: v, version_source: 'github', version_url: null } : d;
+  }
 
+  let addRun = 0;   // each step of adding has a number, so an answer to an earlier step is ignored
+  const backBtn = () => el('button', { class: 'btn ghost', type: 'button', onclick: () => go('apps') }, icon('back'), 'Back to the apps');
+  const againBtn = () => el('button', { class: 'btn', type: 'button', onclick: () => showChoose() }, 'Choose another project');
+
+  async function showChoose() {
+    const mine = ++addRun; dirty = false;
+    const current = () => here('edit') && mine === addRun;
+    const useLink = el('button', { class: 'linkish', type: 'button', text: 'Use a link instead', onclick: () => showAsk() });
+    const page = (...kids) => put(header('Add an app', 'Choose one of your GitHub projects. Its name, icon and version are filled in for you.', backBtn()), ...kids,
+      el('p', { class: 'aside' }, 'Private projects are not listed. ', useLink));
+    page(el('p', { class: 'empty', text: 'Reading your projects…' }));
+    let list;
+    try { list = await loadProjects(); }
+    catch (e) { if (current()) page(el('div', { class: 'panel' }, el('p', { class: 'err flat', role: 'alert', text: plain(e) }), el('button', { class: 'btn', type: 'button', text: 'Try again', onclick: showChoose }))); return; }
+    if (!current()) return;
+    const search = el('input', { type: 'search', id: 'projSearch', placeholder: 'Search your projects', 'aria-label': 'Search your projects', autocomplete: 'off', spellcheck: 'false' });
+    const box = el('ul', { class: 'projects' });
+    const none = el('p', { class: 'empty hide' });
+    const paint = () => {
+      const q = search.value.trim().toLowerCase();
+      const hits = list.filter((p) => !q || `${p.name} ${p.description || ''}`.toLowerCase().includes(q));
+      box.replaceChildren(...hits.map((p) => {
+        const there = apps.find((a) => a.github_repo && a.github_repo.toLowerCase() === p.full_name.toLowerCase());
+        return el('li', {}, el('div', { class: 'pj' }, el('b', { text: p.name }), p.description ? el('span', { text: p.description }) : null, el('small', { text: `Last changed ${ago(p.pushed_at)}` })),
+          there && !there.removed_at ? el('span', { class: 'chip on', text: 'Added' })
+            : el('button', { class: 'btn sm', type: 'button', text: 'Choose', 'aria-label': `Choose ${p.name}`, onclick: () => take(p) }));
+      }));
+      none.classList.toggle('hide', !!hits.length);
+      none.textContent = list.length ? `No project matches \u201c${search.value.trim()}\u201d.` : 'No public projects were found on GitHub.';
+    };
+    search.addEventListener('input', paint);
+    page(list.length > 5 ? el('div', { class: 'tools' }, el('div', { class: 'searchbox' }, icon('search'), search)) : null, box, none);
+    paint();
+  }
+
+  // A project was chosen: find where it is online, read it, and show the card.
+  async function take(p) {
+    const mine = ++addRun;
+    const current = () => here('edit') && mine === addRun;
+    put(header('Add an app', '', backBtn()), el('p', { class: 'empty', role: 'status', text: `Looking at ${p.name}…` }));
+    let found = [], tried = '';
+    try { found = await addressesOf(p); } catch (e) { if (current()) showAsk(p, plain(e)); return; }
+    for (const [i, u] of found.slice(0, 3).entries()) {
+      if (!current()) return;
+      try {
+        const d = await withRelease(await probe(u), p);
+        if (!current()) return;
+        // a second address is kept only when it opens the same app
+        const next = found.slice(i + 1).find((x) => placeOf(x) !== placeOf(d.open_url));
+        const twin = next ? await probe(next).catch(() => null) : null;
+        if (!current()) return;
+        return showCheck({ ...d, asked: u, name: d.name || p.name, mirror_url: twin && d.name && twin.name === d.name ? next : '', github_repo: p.full_name });
+      } catch (e) { tried = tried || `${u} did not open: ${plain(e)}`; }
+    }
+    if (current()) showAsk(p, tried);
+  }
+
+  // The one question when the address is not known.
+  function showAsk(p = null, why = '') {
+    const mine = ++addRun;
+    const current = () => here('edit') && mine === addRun;
+    const link = el('input', { type: 'text', id: 'appLink', inputmode: 'url', placeholder: 'newapp.netlify.app', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+    const err = el('p', { class: 'err', role: 'alert', text: why });
+    const hand = el('button', { class: 'linkish hide', type: 'button', text: 'Fill it in myself', onclick: () => showCheck({ name: p?.name || '', open_url: address() || '', github_repo: p?.full_name || '', version_source: 'none' }) });
+    const address = () => { const t = link.value.trim(); if (!t) return ''; const u = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `https://${t}`; return /^https:\/\/[^\s/]+\.[^\s/]+/i.test(u) ? u : ''; };
+    const next = el('button', { class: 'btn gold', type: 'submit', text: 'Continue' });
+    const form = el('form', { novalidate: true }, el('label', { class: 'f', for: 'appLink' }, el('span', { text: p ? `Where does ${p.name} open?` : 'Where does the app open?' })),
+      el('div', { class: 'lookup' }, link, next),
+      el('p', { class: 'muted small', text: 'Open the app in your browser, copy the address at the top, and paste it here.' }), err, hand);
     form.addEventListener('submit', (e) => {
-      e.preventDefault(); saveErr.textContent = '';
-      const p = {
-        id: editing ? a.id : f.id.value.trim(), name: f.name.value.trim(), tagline: f.tagline.value.trim(), description: f.description.value.trim(),
-        category: f.category.value, colour: f.colour.value, open_url: f.open_url.value.trim(), mirror_url: f.mirror_url.value.trim(),
-        icon_url: f.icon_url.value.trim(), version_source: f.version_source.value,
-        version_url: f.version_source.value === 'file' ? f.version_url.value.trim() : '', github_repo: f.version_source.value === 'github' ? f.github_repo.value.trim() : '',
-      };
-      if (!editing) { p.listed = f.listed.checked; p.mode = 'add'; }
-      if (!p.name) { saveErr.textContent = 'Give the app a name.'; f.name.focus(); return; }
-      if (!editing && !/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(p.id)) { saveErr.textContent = 'The link name uses small letters, numbers and dashes (3 to 40), like newapp.'; f.id.focus(); return; }
-      if (!/^https:\/\//.test(p.open_url)) { saveErr.textContent = 'The app\u2019s address must start with https://.'; f.open_url.focus(); return; }
-      if (!editing && apps.some((x) => x.id === p.id)) { saveErr.textContent = `The link name "${p.id}" is taken. Choose another.`; f.id.focus(); return; }
-      busy(save, async () => {
-        save.textContent = 'Saving…';
+      e.preventDefault(); err.textContent = '';
+      const u = address();
+      if (!u) { err.textContent = 'Paste the app\u2019s address, like newapp.netlify.app.'; link.focus(); return; }
+      busy(next, async () => {
+        next.textContent = 'Looking…';
         try {
-          await rpc('lx_save_app', { p });
-          if (p.version_source !== 'none') { try { await rpc('lx_check_now', { p_app: p.id }); } catch { /* the hourly check will do it */ } }
-          toast(editing ? `${p.name} is saved.` : `${p.name} is added${p.listed ? ' and shown in the launcher' : ''}.`);
-          go('apps');
-        } catch (err) { saveErr.textContent = plain(err); }
+          const d = await withRelease(await probe(u), p);
+          if (current()) showCheck({ ...d, asked: u, name: d.name || p?.name || '', github_repo: p?.full_name || d.github_repo || '' });
+        } catch (x) { if (current()) { err.textContent = plain(x); hand.classList.remove('hide'); } }
       });
     });
+    put(header('Add an app', '', backBtn()), el('section', { class: 'panel narrow' }, form), el('p', {}, againBtn()));
+    link.focus();
+  }
 
-    put(
-      header(editing ? `Edit ${a.name}` : 'Add an app', editing ? 'Changes show in every launcher the next time it opens.' : 'Paste the app\u2019s link: the Engine Room reads its name, short line, colour, icon and version file for you.',
-        el('button', { class: 'btn ghost', type: 'button', onclick: () => go('apps') }, icon('back'), 'Back to the apps')),
-      editing ? null : el('section', { class: 'panel' }, el('h2', { text: 'The app\u2019s link' }), el('div', { class: 'lookup' }, linkIn, lookBtn), lookErr, found),
-      el('section', { class: 'panel' }, el('h2', { text: 'Details' }), form),
-    );
-    (editing ? f.name : linkIn).focus();
-    linkIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); lookBtn.click(); } });
+  // The card, as the launcher will show it, and the one button. Or, when the app is there already, that.
+  function showCheck(d) {
+    ++addRun;
+    const there = appAt(d.open_url, d.mirror_url, d.asked);
+    if (there) {
+      put(header('Add an app', '', backBtn()),
+        el('section', { class: 'panel narrow' }, el('div', { class: 'preview flat' }, iconOf(there), el('div', { class: 'meta' }, el('b', { text: there.name }), el('span', { text: there.open_url }))),
+          el('p', { class: 'after', text: there.removed_at ? `${there.name} was removed from LetxCode Apps before. You can bring it back.` : `${there.name} is already in LetxCode Apps, so there is nothing to add.` }),
+          el('div', { class: 'row' }, there.removed_at ? el('button', { class: 'btn gold', type: 'button', text: `Bring ${there.name} back`, onclick: () => { go('apps'); bringBack(there); } })
+            : el('button', { class: 'btn', type: 'button', text: `Edit ${there.name}`, onclick: () => go('edit', there) }), againBtn())));
+      return;
+    }
+    put(header('Add an app', 'This is how it will look in the launcher.', backBtn()), detailsForm(null, d), el('p', {}, againBtn()));
+    $('#appName').focus({ preventScroll: true });
+  }
+
+  function showEdit(a) {
+    dirty = false;
+    if (!a) return showChoose();
+    ++addRun;
+    put(header(`Edit ${a.name}`, 'Changes show in every launcher the next time it opens.', backBtn()), detailsForm(a, a));
+    $('#appName').focus({ preventScroll: true });
+  }
+
+  function detailsForm(a, d) {
+    const editing = !!a;
+    const f = {};
+    const field = (key, label, input, help) => { f[key] = input; input.setAttribute('data-k', key); return el('label', { class: 'f' }, el('span', { text: label }), input, help ? el('small', { text: help }) : null); };
+    const text = (key, attrs = {}) => el('input', { type: 'text', value: d[key] || '', ...attrs });
+    const pick = (value, ...o) => { const s = el('select', {}, ...o.map(([v, t]) => el('option', { value: v, text: t }))); s.value = value; return s; };
+    const colour = el('input', { type: 'color', 'data-k': 'colour', value: colourOf(d).toLowerCase() }); f.colour = colour;
+    const err = el('p', { class: 'err', role: 'alert' });
+    const save = el('button', { class: 'btn gold', type: 'submit' });
+    const card = el('div', { class: 'preview' });
+    const more = el('details', { class: 'more' }, el('summary', { text: 'More details' }),
+      el('div', { class: 'cols' },
+        field('open_url', 'Address', el('input', { type: 'url', placeholder: 'https://', value: d.open_url || '' })),
+        field('mirror_url', 'Second address (optional)', el('input', { type: 'url', placeholder: 'https://', value: d.mirror_url || '' }), 'Used if the first one is down.')),
+      field('description', 'About the app (optional)', el('textarea', { maxlength: 600 })),
+      el('div', { class: 'cols' },
+        field('icon_url', 'Icon address (optional)', el('input', { type: 'url', placeholder: 'https://', value: d.icon_url || '' }), 'A square picture, 192 pixels or more.'),
+        el('label', { class: 'f' }, el('span', { text: 'Colour' }), colour, el('small', { text: 'Behind its first letter when it has no icon.' })),
+        field('version_source', 'Updates', pick(d.version_source || 'none', ['file', 'From its version file'], ['github', 'From its GitHub releases'], ['none', 'Not followed'])),
+        field('version_url', 'Address of its version file', el('input', { type: 'url', placeholder: 'https://', value: d.version_url || '' })),
+        field('github_repo', 'GitHub project (optional)', text('github_repo', { placeholder: 'owner/name', autocapitalize: 'off', spellcheck: 'false' })),
+        editing ? field('id', 'Link name', text('id', { disabled: true }), 'It cannot change: launchers know the app by it.') : null),
+      editing ? null : el('label', { class: 'check' }, (f.listed = el('input', { type: 'checkbox', checked: true })), el('span', { text: 'Show it in the launcher now' })));
+    f.description.value = d.description || '';
+    const updates = editing || d.version ? null : el('div', { class: 'note' }, el('p', { text: 'It opens fine from the launcher. It just won\u2019t show its updates there yet.' }),
+      el('details', {}, el('summary', { text: 'How to show its updates' }),
+        el('div', { class: 'ask' }, el('p', { text: 'Send this to the Claude that built it:' }), el('p', { class: 'req', text: ASK }),
+          el('button', { class: 'btn sm', type: 'button', text: 'Copy the request', 'data-keep': '1', onclick: async (e) => { const b = e.currentTarget; try { await navigator.clipboard.writeText(ASK); b.textContent = 'Copied'; } catch { toast('Select the text and copy it.', true); } } }))));
+    const noIcon = editing || d.icon_url ? null : el('p', { class: 'note', id: 'noIcon', text: 'No icon was found on its site, so its card shows a letter. You can give one under More details.' });
+    const form = el('form', { class: 'panel', novalidate: true }, card, noIcon,
+      field('name', 'Name', text('name', { id: 'appName', maxlength: 40 })),
+      field('tagline', 'Short line', text('tagline', { maxlength: 90 }), 'Shown under the name.'),
+      field('category', 'Kind of app', pick(d.category || 'school', ['school', 'School'], ['business', 'Business'], ['tools', 'Tools'])),
+      updates, more, err,
+      el('div', { class: 'row end' }, editing ? el('button', { class: 'btn ghost', type: 'button', text: 'Cancel', onclick: () => go('apps') }) : null, save));
+
+    const paint = () => {
+      const now = { name: f.name.value.trim(), colour: colour.value, icon_url: f.icon_url.value.trim() };
+      card.replaceChildren(iconOf(now), el('div', { class: 'meta' }, el('b', { text: now.name || 'Name' }), el('span', { text: f.tagline.value.trim() || 'Its short line' }),
+        el('small', { text: [d.version ? `Version ${d.version}` : null, hostOf(f.open_url.value)].filter(Boolean).join(', ') })));
+      noIcon?.classList.toggle('hide', !!now.icon_url);
+      save.textContent = editing ? 'Save changes' : `Add ${now.name || 'the app'}`;
+      f.version_url.closest('label').classList.toggle('hide', f.version_source.value !== 'file');
+    };
+    form.addEventListener('input', paint); paint();
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault(); err.textContent = '';
+      const v = (k) => f[k].value.trim();
+      const p = { id: editing ? a.id : freeId(v('name') || 'app'), name: v('name'), tagline: v('tagline'), description: v('description'), category: v('category'), colour: colour.value,
+        open_url: v('open_url'), mirror_url: v('mirror_url'), icon_url: v('icon_url'), version_source: v('version_source'),
+        version_url: v('version_source') === 'file' ? v('version_url') : '', github_repo: v('github_repo') };
+      if (!editing) { p.listed = f.listed.checked; p.mode = 'add'; }
+      const wrong = (k, msg) => { err.textContent = msg; if (more.contains(f[k])) more.open = true; f[k].focus(); };
+      if (!p.name) return wrong('name', 'Give the app a name.');
+      if (!/^https:\/\//.test(p.open_url)) return wrong('open_url', 'The app\u2019s address must start with https://.');
+      if (p.version_source === 'file' && !p.version_url) return wrong('version_url', 'Give the version file\u2019s address, or set Updates to Not followed.');
+      if ((p.github_repo || p.version_source === 'github') && !/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(p.github_repo)) return wrong('github_repo', 'Write the GitHub project as owner/name.');
+      const mine = addRun, still = () => view === 'edit' && mine === addRun;
+      busy(save, async () => {
+        const was = save.textContent; save.textContent = 'Saving…';
+        try {
+          try { await rpc('lx_save_app', { p }); }
+          catch (x) {   // another tab took the name since this list was read: use the next free one, unless it is this same app
+            if (editing || !/^TAKEN/.test(x.message)) throw x;
+            apps = await rpc('lx_admin_apps');
+            const same = appAt(p.open_url);
+            if (same) throw new Error(`TAKEN: ${same.name} is already in LetxCode Apps at this address.`);
+            p.id = freeId(p.name); await rpc('lx_save_app', { p });
+          }
+          if (p.version_source !== 'none') { try { await rpc('lx_check_now', { p_app: p.id }); } catch { /* the hourly check will do it */ } }
+          toast(editing ? `${p.name} is saved.` : `${p.name} is added${p.listed ? ' and shown in the launcher' : ''}.`);
+          if (still()) go('apps'); else if (here('apps')) showApps();
+        } catch (x) { if (!still()) toast(`${p.name} was not saved. ${plain(x)}`, true); err.textContent = plain(x); save.textContent = was; }
+      });
+    });
+    return form;
   }
 
   // ── Reviews ──────────────────────────────────────────────────────────────────────────────────────
@@ -556,30 +704,39 @@
       return ((await r.json()).workflow_runs || [])[0] || { none: true };
     } catch { return null; }
   }
-  // The newest weekly copy itself, not the job: the job also succeeds when it has nothing to copy with.
-  async function latestCopy() {
-    try {
-      const r = await fetch(`https://api.github.com/repos/${C.repo}/actions/artifacts?name=letxcode-database-copy&per_page=10`, { headers: { Accept: 'application/vnd.github+json' } });
-      if (!r.ok) return null;
-      return ((await r.json()).artifacts || []).find((a) => !a.expired && a.workflow_run?.head_branch === 'main' && a.workflow_run.head_repository_id === a.workflow_run.repository_id) || { none: true };
-    } catch { return null; }
+  // Everything in one file, saved where the browser saves downloads. Apostrophes are written as \u0027, so nothing
+  // anyone typed in a review can end the quoted text when the file is put back with lx_restore('…').
+  async function saveCopy(btn) {
+    await busy(btn, async () => {
+      btn.textContent = 'Saving…';
+      try {
+        const made = await rpc('lx_copy_now');
+        const data = await rpc('lx_copy_data', { p_id: made.id });
+        const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1).replace(/'/g, '\\u0027')], { type: 'application/json' }));
+        const a = el('a', { href: url, download: `LetxCode copy ${new Date().toISOString().slice(0, 10)}.json` });
+        document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+        toast('The copy is saved in your downloads.');
+        if (here('system')) showSystem();
+      } catch (e) { toast(plain(e), true); }
+    });
   }
   async function showSystem() {
     loading();
     let s;
     try { s = await rpc('lx_system'); } catch (e) { return here('system') ? failed(e, showSystem) : undefined; }
-    const [awake, copy] = await Promise.all([workflow('supabase-keep-awake.yml'), latestCopy()]);
+    const awake = await workflow('supabase-keep-awake.yml');
     if (!here('system')) return;
-    const row = (state, title, text) => el('li', {}, el('i', { class: `dot ${state}` }), el('b', { text: title }), el('span', { text }));
+    const row = (state, title, text, extra) => el('li', {}, el('i', { class: `dot ${state}` }), el('b', { text: title }), el('span', { text }), extra);
     const hours = (iso) => iso ? (Date.now() - new Date(iso)) / 3600000 : Infinity;
     const jobs = s.jobs || [];
     const job = (n) => jobs.find((j) => j.name === n);
     const lxc = job('lx-check'), col = job('lx-collect');
+    const copyLate = hours(s.last_copy_at) > 8 * 24, savedLate = hours(s.last_saved_at) > 45 * 24;
     const items = [
       row('ok', 'Database', `Answering, version ${s.version}.`),
       row(s.tables_without_rls === 0 && s.api_grants === 0 ? 'ok' : 'bad', 'Security',
-        s.tables_without_rls === 0 && s.api_grants === 0 ? `All ${s.tables} tables have row security, and the public has no rights on any of them.`
-          : `${s.tables_without_rls} table${s.tables_without_rls == 1 ? '' : 's'} without row security and ${s.api_grants} public right${s.api_grants == 1 ? '' : 's'}. Ask Claude to look at this now.`),
+        s.tables_without_rls === 0 && s.api_grants === 0 ? `All ${s.tables} tables are locked, and the public has no rights on any of them.`
+          : `${s.tables_without_rls} table${s.tables_without_rls == 1 ? '' : 's'} not locked and ${s.api_grants} public right${s.api_grants == 1 ? '' : 's'}. Ask Claude to look at this now.`),
       row(s.checks_set_up ? (hours(lxc?.last_run) < 2 ? 'ok' : 'warn') : 'bad', 'Version checks',
         s.checks_set_up ? `Every hour; last ran ${ago(lxc?.last_run)}${lxc?.last_status && lxc.last_status !== 'succeeded' ? ` (${lxc.last_status})` : ''}. Answers are read every minute${col?.last_run ? `, last ${ago(col.last_run)}` : ''}.`
           : 'Not set up on this database.'),
@@ -587,10 +744,10 @@
       row(awake == null ? 'warn' : awake.none ? 'warn' : awake.conclusion === 'success' && hours(awake.updated_at) < 72 ? 'ok' : 'bad', 'Kept awake',
         awake == null ? 'GitHub could not be asked just now.' : awake.none ? 'The keep-awake job has not run yet.'
           : `Last touched ${ago(awake.updated_at)}${awake.conclusion === 'success' ? '' : ` (it ${awake.conclusion || 'is running'})`}. Supabase pauses a free project after about a week without visits.`),
-      row(copy == null || copy.none ? 'warn' : hours(copy.created_at) < 8 * 24 ? 'ok' : 'bad', 'Weekly copy',
-        copy == null ? 'GitHub could not be asked just now.'
-          : copy.none ? 'No copy has been made yet. It needs two repository secrets in GitHub: LX_DB_URL and LX_BACKUP_KEY.'
-            : `Last copy ${ago(copy.created_at)}${hours(copy.created_at) < 8 * 24 ? ', encrypted and kept for 90 days.' : '. The weekly copy is overdue: check the Weekly database copy job in GitHub.'}`),
+      row(copyLate || savedLate ? 'warn' : 'ok', 'Weekly copy',
+        (s.last_copy_at ? `Made by itself every Sunday; last ${ago(s.last_copy_at)}${copyLate ? ', so it is overdue: ask Claude to look at it' : ''}.` : 'No copy has been made yet.')
+          + (s.last_saved_at ? ` You saved one to a computer ${ago(s.last_saved_at)}.${savedLate ? ' It is time for a fresh one.' : ''}` : ' Save one to this computer too, in case the whole database is ever lost.'),
+        el('button', { class: 'btn sm', type: 'button', text: 'Save a copy to this computer', onclick: (e) => saveCopy(e.currentTarget) })),
       row('ok', 'Owners', `${s.owners} sign-in${s.owners == 1 ? '' : 's'} can use the Engine Room.`),
     ];
     put(header('System check', `Checked ${when(s.checked_at)}.`, el('button', { class: 'btn', type: 'button', text: 'Check again', onclick: showSystem })),
@@ -603,7 +760,7 @@
   const ACTION = {
     save_app: (d, id) => `Saved ${d.name || id}`, order_apps: () => 'Changed the order of the apps', set_listed: (d, id) => `${d.listed ? 'Showed' : 'Hid'} ${nameOf(id)}`,
     remove_app: (d, id) => `Removed ${nameOf(id)}`, moderate: (d, id) => `${{ publish: 'Published', hide: 'Hid', delete: 'Deleted' }[d.action] || 'Changed'} ${d.count} review${d.count == 1 ? '' : 's'}${id ? ` of ${nameOf(id)}` : ''}`,
-    check_now: (d, id) => `Checked ${nameOf(id)}\u2019s version`,
+    check_now: (d, id) => `Checked ${nameOf(id)}\u2019s version`, save_copy: () => 'Saved a copy of everything',
   };
   let actQuery = '', actKind = 'all';
   async function showActivity(page) {
@@ -637,8 +794,77 @@
     await load();
   }
 
+  // ── Updates to the Engine Room itself ────────────────────────────────────────────────────────────
+  // When a new version is published, a banner drops from the top with what changed and Refresh. Looked for shortly after
+  // opening, when the page comes back into view, and every 5 minutes. Later puts it away for 15 minutes.
+  const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+  const mem = (s, k, v) => { try { if (v === undefined) return s().getItem(k); if (v === null) s().removeItem(k); else s().setItem(k, v); } catch { /* private mode */ } return null; };
+  const tab = () => sessionStorage, browser = () => localStorage;
+  async function published() {
+    const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error('no version file');
+    const v = await r.json(); if (!/^\d+(\.\d+){0,2}$/.test(v?.version || '')) throw new Error('not a version'); return v;
+  }
+  let laterUntil = 0, refreshing = false;
+  function banner(title, items, ...buttons) {
+    $('#update')?.remove();
+    const list = el('ul', { class: 'upd-list hide', id: 'updateList' }, ...items.map((t) => el('li', { text: t })));
+    const more = items.length ? el('button', { class: 'btn sm ghost', type: 'button', text: 'What\u2019s new', 'aria-expanded': 'false', 'aria-controls': 'updateList',
+      onclick: (e) => { const shut = list.classList.toggle('hide'); e.currentTarget.setAttribute('aria-expanded', String(!shut)); } }) : null;
+    const b = el('div', { id: 'update', class: 'update', role: 'region', 'aria-label': 'Engine Room update' }, el('p', { text: title }), el('div', { class: 'row' }, more, ...buttons), list);
+    document.body.prepend(b); $('#say').textContent = title;
+    requestAnimationFrame(() => b.classList.add('show'));
+    return { b, open: () => { list.classList.remove('hide'); more?.remove(); } };
+  }
+  const putAway = () => { $('#update')?.remove(); $('#say').textContent = ''; main.focus({ preventScroll: true }); };
+  const notesBetween = (v, from, to) => (Array.isArray(v.notes) ? v.notes : []).filter((n) => newer(n.version, from) && !newer(n.version, to)).flatMap((n) => n.items || []).slice(0, 8);
+  async function lookForUpdate() {
+    if (document.hidden || refreshing || Date.now() < laterUntil) return;
+    let v; try { v = await published(); } catch { return; }
+    const up = $('#update');
+    if (!newer(v.version, APP_VERSION) || up?.dataset.v === v.version || Date.now() < laterUntil) return;
+    const { b } = banner('A new version of the Engine Room is ready', notesBetween(v, APP_VERSION, v.version),
+      el('button', { class: 'btn sm ghost', type: 'button', text: 'Later', onclick: () => { laterUntil = Date.now() + 15 * 60000; putAway(); setTimeout(lookForUpdate, 15 * 60000 + 50); } }),
+      el('button', { class: 'btn sm gold', type: 'button', text: 'Refresh', onclick: (e) => refresh(e.currentTarget) }));
+    b.dataset.v = v.version;
+  }
+  // The new files are fetched first; the page only reloads once they are here. You stay signed in, on the same section.
+  async function refresh(btn) {
+    if (refreshing) return;
+    if (dirty && !(await confirmBox({ title: 'Refresh now?', text: 'What you typed here is not saved yet, and refreshing clears it.', yes: 'Refresh and clear it', no: 'Keep editing' }))) return;
+    refreshing = true; btn.disabled = true;
+    try {
+      await published();
+      const files = [location.pathname, ...[...document.querySelectorAll('script[src],link[rel=stylesheet]')].map((n) => n.src || n.href)];
+      const got = await Promise.all(files.map((u) => fetch(u, { cache: 'reload' })));
+      if (got.some((r) => !r.ok)) throw new Error('not all there');
+    } catch {
+      refreshing = false; btn.disabled = false;
+      toast('The new files could not be reached. Nothing was changed: check the connection and try again.', true); return;
+    }
+    mem(tab, 'lx-engine-back', view === 'edit' ? 'apps' : view); mem(tab, 'lx-engine-refreshed', '1');
+    location.reload();
+  }
+  $('#refresh').addEventListener('click', (e) => refresh(e.currentTarget));
+  async function startUpdates() {
+    const seen = mem(browser, 'lx-engine-seen'), just = mem(tab, 'lx-engine-refreshed');
+    mem(tab, 'lx-engine-refreshed', null); mem(browser, 'lx-engine-seen', APP_VERSION);
+    setInterval(lookForUpdate, 5 * 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) lookForUpdate(); });
+    setTimeout(lookForUpdate, 3000);
+    let v; try { v = await published(); } catch { return; }
+    if (just) toast(newer(v.version, APP_VERSION) ? 'The new version is still on its way. Refresh again in a minute.' : `Up to date: version ${APP_VERSION}.`);
+    if (seen && newer(APP_VERSION, seen)) {
+      const { open } = banner(`Updated to version ${APP_VERSION}`, notesBetween(v, seen, APP_VERSION),
+        el('button', { class: 'btn sm', type: 'button', text: 'Close', onclick: putAway }));
+      open();
+    }
+  }
+
   // ── Start ──────────────────────────────────────────────────────────────────────────────────────
+  startUpdates();
   (async () => {
+    view = ['reviews', 'system', 'activity'].find((v) => v === mem(tab, 'lx-engine-back')) || 'apps'; mem(tab, 'lx-engine-back', null);
     const { data } = await sb.auth.getSession();
     session = data.session;
     if (!session) return showSignIn();
