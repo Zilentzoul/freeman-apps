@@ -1,5 +1,8 @@
 # Changelog
 
+## Engine Room 1.2.1 - 2026-12-22
+- An app whose Updates were set to a private GitHub project, or one with no releases, showed "Couldn't reach GitHub (404)" and stayed at an old version, as Sankofa Schools did. Saving now checks this first: it follows the version file on the app's own site when there is one, and otherwise says what to choose.
+
 ## [1.7.0] - 2026-12-22
 - **LetxCode Apps on phones, tablets, Mac and Linux.** The LetxCode Apps page is now the launcher for everything that is not Windows: every app with **Open**, and **Add to phone** with the right steps for the device in hand. The page can be kept as an app itself, and opens without a connection.
 - **Ratings and reviews.** Anyone can give an app 1 to 5 stars and a few words. Stars count at once; LetxCode reads each review before it shows. In the Windows launcher, cards show the stars, and the menu has **Rate**.

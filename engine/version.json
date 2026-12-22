@@ -1,7 +1,13 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "date": "2026-12-22",
   "notes": [
+    {
+      "version": "1.2.1",
+      "items": [
+        "An app set to follow a private GitHub project no longer turns red with a number. Saving it finds the version file on the app's own site and follows that."
+      ]
+    },
     {
       "version": "1.2.0",
       "items": [
