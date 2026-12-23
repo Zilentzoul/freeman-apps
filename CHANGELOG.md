@@ -7,6 +7,7 @@ A new design for the Windows launcher, the LetxCode Apps page and the Engine Roo
 - **The apps come first** on the LetxCode Apps page. The Windows download and the QR code moved under them.
 - **The Engine Room** is one ruled page for each section. Buttons say what they do in words, and one button a page is filled in.
 - Text comes in six sizes, all of it easier to read, and the pages load one font file less.
+- **Fixed:** the first time the launcher is opened on a computer, an app could be offered as an update when nobody had opened an older one there. It says **Open** now.
 
 For whoever works on the code: the design and its reasons are in `DESIGN.md`, and `tests/design.test.mjs` keeps to it.
 

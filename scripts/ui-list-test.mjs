@@ -78,4 +78,9 @@ for (const w of [420, 700, 1920]) { const p = await open({ apps: [vp, sk, tm], i
 for (const w of [420, 520, 560, 760, 980]) { const p = await open({ apps: [{ ...tm, version_url: tm.open + '/assets/version.json' }, vp], live: { version: '3.0.1', built: '2026-12-23', notes: [] }, installed: { timemaster: { name: 'TimeMaster', open: tm.open } }, store: { 'lx-view': 'list', 'lx-seen': { timemaster: '2.11.3' } } }, w);
   const r = await p.evaluate(() => { const h = document.querySelector('.card h3'), g = document.createRange(); g.selectNodeContents(h); return { lines: new Set([...g.getClientRects()].map(x => Math.round(x.top))).size, acts: document.querySelector('.card .acts').textContent, over: document.documentElement.scrollWidth > innerWidth }; });
   ok(`${w}px list: the name stays on one line beside an update`, r.lines === 1 && /Update/.test(r.acts) && !r.over, JSON.stringify(r)); if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/list-${w}.png` }); }
+// 2.0.0: the list carries the last version it heard of. A window opened for the first time must not take that for the
+// version the person last saw, and offer an update to an app they have never opened here.
+{ const old = { version: '3.0.0', built: '2026-12-22', notes: [] }, it = { ...tm, version_url: tm.open + '/assets/version.json', info: old }, installed = { timemaster: { name: 'TimeMaster', open: tm.open } }, live = { version: '3.0.1', built: '2026-12-23', notes: [] };
+  const p = await open({ apps: [it], live, installed }); ok('first time: Open, not an update from a version never seen here', /^Open$/.test(await p.textContent('.card .primary')), await p.textContent('.card .primary'));
+  const q = await open({ apps: [it], live, installed, store: { 'lx-seen': { timemaster: '3.0.0' } } }); ok('and someone who did see 3.0.0 is offered 3.0.1', /Update to 3\.0\.1/.test(await q.textContent('.card .primary'))); }
 await br.close(); srv.close(); process.exit(bad ? 1 : 0);

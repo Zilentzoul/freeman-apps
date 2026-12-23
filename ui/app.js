@@ -200,7 +200,8 @@ function render() {
 
 async function reloadState() { const s = await invoke('state'); installed = s.installed || {}; $('#ver').textContent = `LetxCode Apps ${s.version}`; render(); }
 
-// What is known of an app's version: from the list first, then from the app's own version file, which is never older.
+// What is known of an app's version: from the list first, then from the app's own version file, which is never older. The
+// list's copy can be behind, so where an app has its own file only that counts as the version seen on a first visit (2.0.0).
 function learn(a, i) { info[a.id] = i; if (!seen[a.id]) { seen[a.id] = i.version; keep.set('lx-seen', seen); } }
 async function loadInfo() {
   await Promise.all(apps.filter(a => a.version_url).map(async a => {
@@ -214,7 +215,7 @@ async function loadCatalog() {
   try {
     const r = await invoke('catalog');
     apps = r.catalog.apps || []; online = r.source === 'online';
-    for (const a of apps) { if (a.info && (!info[a.id] || newer(a.info.version, info[a.id].version))) learn(a, a.info); known[a.id] = { icon: a.icon, colour: a.colour, tagline: a.tagline }; }
+    for (const a of apps) { if (a.info && (!info[a.id] || newer(a.info.version, info[a.id].version))) { if (a.version_url) info[a.id] = a.info; else learn(a, a.info); } known[a.id] = { icon: a.icon, colour: a.colour, tagline: a.tagline }; }
     keep.set('lx-known', known);
     const src = $('#source');
     if (r.source === 'online') src.classList.add('hide');
