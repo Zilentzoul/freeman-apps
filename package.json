@@ -1,12 +1,13 @@
 {
   "name": "freeman-apps",
-  "version": "1.8.0",
+  "version": "2.0.0",
   "private": true,
   "description": "LetxCode Apps: installs, opens, updates and removes the apps built by LetxCode on Windows.",
   "scripts": {
     "tauri": "tauri",
     "build": "tauri build",
     "test:db": "bash supabase/tests/run.sh",
+    "test:design": "node --test tests/design.test.mjs",
     "test:probe": "node --test tests/probe.test.mjs"
   },
   "devDependencies": {

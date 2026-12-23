@@ -1,7 +1,7 @@
 // Keeps a copy of the LetxCode Apps page for when there is no connection. The network always comes first, so nobody is
 // ever left on an old version. The Engine Room (/engine/) and other sites are never touched.
-const COPY = 'lx-apps-3';
-const FILES = ['./', 'site.css', 'app.js', 'qr.js', 'vendor/qrcode-2.0.4.js', 'icon.png', 'manifest.webmanifest', 'fonts/fraunces-var.woff2', 'fonts/jakarta-400.woff2', 'fonts/jakarta-600.woff2', 'fonts/jakarta-700.woff2'];
+const COPY = 'lx-apps-4';
+const FILES = ['./', 'site.css', 'app.js', 'qr.js', 'vendor/qrcode-2.0.4.js', 'icon.png', 'manifest.webmanifest', 'fonts/jakarta-400.woff2', 'fonts/jakarta-600.woff2', 'fonts/jakarta-700.woff2'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(COPY).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('lx-apps-') && k !== COPY).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 const ROOT = new URL('./', self.location).pathname, MINE = new Set(FILES.map((f) => new URL(f, self.location).pathname));

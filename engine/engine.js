@@ -3,7 +3,7 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
-  const APP_VERSION = '1.4.0';   // the same as version.json, which open pages compare with
+  const APP_VERSION = '2.0.0';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   // Arriving from a password-reset email: read before the library takes the link's secret part out of the address.
   const LINK = { token: /[#&]type=recovery(&|$)/.test(location.hash) && /[#&]access_token=([^&]+)/.exec(location.hash)?.[1], bad: /[#&]error(_code)?=/.test(location.hash) };
@@ -42,6 +42,8 @@
     return s;
   }
   const colourOf = (a) => (/^#[0-9a-f]{6}$/i.test(a?.colour || '') ? a.colour : '#3b4fd8');
+  // an app's own colour, and whichever of white or black reads better on it
+  const face = (a) => { const c = colourOf(a), l = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255).map((v) => (v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)); return { '--c': c, '--on': 1.05 / (.2126 * l[0] + .7152 * l[1] + .0722 * l[2] + .05) >= 4.5 ? '#fff' : '#000' }; };
   let toastT;
   function toast(msg, bad = false) {
     const t = $('#toast');
@@ -270,7 +272,7 @@
       if (!apps) { liveNote.textContent = 'The list could not be read just now. Signing in still works.'; return; }
       if (!apps.length) { liveNote.textContent = 'No apps are shown in the launcher yet.'; return; }
       liveNote.textContent = `${apps.length} app${apps.length === 1 ? '' : 's'} offered to everyone with the launcher.`;
-      live.replaceChildren(...apps.slice(0, 8).map((a) => el('li', { style: { '--c': colourOf(a) } },
+      live.replaceChildren(...apps.slice(0, 8).map((a) => el('li', { style: face(a) },
         iconOf(a),
         el('span', { class: 'nm' }, el('b', { text: a.name || a.id }), el('small', { text: a.tagline || '' })),
         el('span', { class: 'vr' }, el('b', { text: a.version ? `Version ${a.version}` : 'No version yet' }),
@@ -315,7 +317,7 @@
   // ── Apps ─────────────────────────────────────────────────────────────────────────────────────────
   let apps = [];
   function iconOf(a) {
-    const box = el('div', { class: 'ico', style: { '--c': colourOf(a) }, 'aria-hidden': 'true' });
+    const box = el('div', { class: 'ico', style: face(a), 'aria-hidden': 'true' });
     if (a.icon_url && /^https:\/\//.test(a.icon_url)) {
       const img = el('img', { src: a.icon_url, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
       img.addEventListener('error', () => { img.remove(); box.textContent = (a.name || '?').slice(0, 1).toUpperCase(); });
@@ -400,7 +402,7 @@
       );
     } else acts.append(el('button', { class: 'btn sm', type: 'button', text: `Bring ${name} back`, onclick: () => bringBack(a) }));
 
-    return el('li', { class: 'app' + (a.listed && !a.removed_at ? '' : ' off'), style: { '--c': colourOf(a) } },
+    return el('li', { class: 'app' + (a.listed && !a.removed_at ? '' : ' off'), style: face(a) },
       iconOf(a),
       el('div', { class: 'body' }, el('h3', {}, name, status), a.tagline ? el('p', { class: 'line', text: a.tagline }) : null,
         el('p', { class: 'line', text: a.open_url }), facts),

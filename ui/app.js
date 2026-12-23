@@ -11,11 +11,14 @@ let view = keep.get('lx-view', 'grid'), sort = keep.get('lx-sort', 'order'), que
 const seen = (s => s && typeof s === 'object' && !Array.isArray(s) ? s : {})(keep.get('lx-seen', {}));   // id -> the version of the app the person last saw here
 const cardOf = id => document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
 
+// an app's own colour for its door, and whichever of white or black reads better on it
+const shade = v => { const c = /^#[0-9a-f]{6}$/i.test(v || '') ? v : '#0b3a33', l = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255).map(x => (x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4));
+  return [c, 1.05 / (.2126 * l[0] + .7152 * l[1] + .0722 * l[2] + .05) >= 4.5 ? '#fff' : '#000']; };
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (v == null || v === false) continue;
-    if (k === 'class') n.className = v; else if (k === 'colour') n.style.setProperty('--c', v);
+    if (k === 'class') n.className = v; else if (k === 'colour') { const [c, on] = shade(v); n.style.setProperty('--c', c); n.style.setProperty('--on', on); }
     else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v);
   }
   for (const c of kids) if (c != null) n.append(c);
@@ -70,7 +73,7 @@ function appIcon(a) {
   if (BUNDLED.includes(a.id)) tries.push(`icons/${a.id}.png`);
   if (a.icon) tries.push(a.icon, a.icon.replace('https://ffasante.netlify.app/', 'https://ffasante.pages.dev/'));
   const img = el('img', { alt: '', width: '40', height: '40' });
-  const letter = el('span', { class: 'letter hide', colour: a.colour || '#3b4fd8' }, (a.name || '?').slice(0, 1));
+  const letter = el('span', { class: 'letter hide', colour: a.colour }, (a.name || '?').slice(0, 1));
   let i = 0;
   const next = () => { if (i < tries.length) img.src = tries[i++]; else { img.classList.add('hide'); letter.classList.remove('hide'); } };
   img.addEventListener('error', next); next();
@@ -130,7 +133,7 @@ addEventListener('resize', () => closeMenu());
 
 function card(a) {
   const isIn = !!installed[a.id];
-  const c = el('li', { class: 'card', colour: a.colour || '#3b4fd8', 'data-id': a.id });
+  const c = el('li', { class: 'card', colour: a.colour, 'data-id': a.id });
   const primary = isIn
     ? el('button', { class: 'btn white primary', type: 'button', 'aria-label': `Open ${a.name}`, onclick: () => isNew(a) ? updateApp(a, c) : openApp(a, c) }, 'Open')
     : el('button', { class: 'btn white primary', type: 'button', 'aria-label': `Install ${a.name}`, onclick: () => install(a, c) }, 'Install');
@@ -197,7 +200,8 @@ function render() {
 
 async function reloadState() { const s = await invoke('state'); installed = s.installed || {}; $('#ver').textContent = `LetxCode Apps ${s.version}`; render(); }
 
-// What is known of an app's version: from the list first, then from the app's own version file, which is never older.
+// What is known of an app's version: from the list first, then from the app's own version file, which is never older. The
+// list's copy can be behind, so where an app has its own file only that counts as the version seen on a first visit (2.0.0).
 function learn(a, i) { info[a.id] = i; if (!seen[a.id]) { seen[a.id] = i.version; keep.set('lx-seen', seen); } }
 async function loadInfo() {
   await Promise.all(apps.filter(a => a.version_url).map(async a => {
@@ -211,7 +215,7 @@ async function loadCatalog() {
   try {
     const r = await invoke('catalog');
     apps = r.catalog.apps || []; online = r.source === 'online';
-    for (const a of apps) { if (a.info && (!info[a.id] || newer(a.info.version, info[a.id].version))) learn(a, a.info); known[a.id] = { icon: a.icon, colour: a.colour, tagline: a.tagline }; }
+    for (const a of apps) { if (a.info && (!info[a.id] || newer(a.info.version, info[a.id].version))) { if (a.version_url) info[a.id] = a.info; else learn(a, a.info); } known[a.id] = { icon: a.icon, colour: a.colour, tagline: a.tagline }; }
     keep.set('lx-known', known);
     const src = $('#source');
     if (r.source === 'online') src.classList.add('hide');

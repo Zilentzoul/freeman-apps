@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.0.0] and Engine Room 2.0.0 - 2026-12-23
+A new design for the Windows launcher, the LetxCode Apps page and the Engine Room. Everything is where it was, and works as it did. No database change.
+- **A row of doors.** Each app is a panel in its own colour, with its real icon and its name large. On the LetxCode Apps page the whole panel opens the app.
+- **Light or dark, like your device.** It was always dark before.
+- **The apps come first** on the LetxCode Apps page. The Windows download and the QR code moved under them.
+- **The Engine Room** is one ruled page for each section. Buttons say what they do in words, and one button a page is filled in.
+- Text comes in six sizes, all of it easier to read, and the pages load one font file less.
+- **Fixed:** the first time the launcher is opened on a computer, an app could be offered as an update when nobody had opened an older one there. It says **Open** now.
+
+For whoever works on the code: the design and its reasons are in `DESIGN.md`, and `tests/design.test.mjs` keeps to it.
+
 ## Engine Room 1.4.0 and database 1.2.0 - 2026-12-22
 - **Sign in with a username or your email.** Choose the username on the new **Account** page. A wrong password and an unknown username get the same answer, and ten wrong tries pause that connection for 15 minutes.
 - **Forgot your password?** on the sign-in page emails a link to choose a new one. It works once, for one hour, and opens only that form.
