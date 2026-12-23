@@ -4,9 +4,10 @@
 // list of the Engine Room's addresses allowed to call it from a browser.
 import { probe } from './probe-core.mjs';
 
-// The Engine Room's own addresses, plus any listed in LX_ENGINE_ORIGINS. (CORS only decides which pages may read the
+// The Engine Room's and the Hub's own addresses, plus any listed in LX_ENGINE_ORIGINS. (CORS only decides which pages may read the
 // answer; every call still needs the owner's sign-in.)
 const ORIGINS = ['https://letxcode-apps.netlify.app', 'https://letxcode-apps.pages.dev',
+  'https://hub-e.netlify.app', 'https://hub-e.pages.dev',
   ...(Deno.env.get('LX_ENGINE_ORIGINS') ?? '').split(',').map((s) => s.trim()).filter(Boolean)];
 
 function headersFor(origin: string): Record<string, string> {
