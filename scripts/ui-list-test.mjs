@@ -74,4 +74,8 @@ for (const source of ['online', 'saved']) {
 }
 { const p = await open({ apps: [] }); ok('an empty list says there is nothing to show yet, without blaming the connection', /No apps/.test(await p.textContent('.empty')) && !/connection/.test(await p.textContent('.empty')), await p.textContent('.empty')); }
 for (const w of [420, 700, 1920]) { const p = await open({ apps: [vp, sk, tm], installed: { gone: { name: 'Gone App', open: 'https://gone.example.org' } } }, w); ok(`${w}px: nothing past the edge`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); }
+// 2.0.0: in the list, at the smallest window, an update waiting must not squeeze the app's name into two pieces
+for (const w of [420, 520, 560, 760, 980]) { const p = await open({ apps: [{ ...tm, version_url: tm.open + '/assets/version.json' }, vp], live: { version: '3.0.1', built: '2026-12-23', notes: [] }, installed: { timemaster: { name: 'TimeMaster', open: tm.open } }, store: { 'lx-view': 'list', 'lx-seen': { timemaster: '2.11.3' } } }, w);
+  const r = await p.evaluate(() => { const h = document.querySelector('.card h3'), g = document.createRange(); g.selectNodeContents(h); return { lines: new Set([...g.getClientRects()].map(x => Math.round(x.top))).size, acts: document.querySelector('.card .acts').textContent, over: document.documentElement.scrollWidth > innerWidth }; });
+  ok(`${w}px list: the name stays on one line beside an update`, r.lines === 1 && /Update/.test(r.acts) && !r.over, JSON.stringify(r)); if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/list-${w}.png` }); }
 await br.close(); srv.close(); process.exit(bad ? 1 : 0);

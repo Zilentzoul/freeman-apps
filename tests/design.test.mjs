@@ -28,3 +28,10 @@ test('words on a door are readable whatever colour the owner picks', () => {
   for (const c of ['#3b4fd8', '#0f766e', '#1f2a44', '#e0a21b', '#ffffff', '#000000', '#ff6838', '#7a7a7a', '#f5e663']) { const [bg, on] = shade(c); assert.ok(cr(bg, on) >= 4.5, `${c}: ${cr(bg, on).toFixed(2)}`); }
   assert.deepEqual(shade('red;}'), ['#0b3a33', '#fff'], 'a colour that is not one is never used');
 });
+test('the page and the Engine Room choose the same readable letter for an app with no picture', () => {
+  const onto = new Function(/const onto = [\s\S]*?'#000'; \};/.exec(read('site/app.js'))[0] + '; return onto;')();
+  const face = new Function(/const colourOf = [\s\S]*?\n/.exec(read('engine/engine.js'))[0] + /const face = [\s\S]*?'#000' \}; \};/.exec(read('engine/engine.js'))[0] + '; return face;')();
+  for (const c of ['#f5e663', '#ffffff', '#000000', '#7a7a7a', '#3b4fd8']) { assert.ok(cr(c, { '#fff': '#ffffff', '#000': '#000000' }[onto(c)]) >= 4.5, c); assert.equal(face({ colour: c })['--on'], onto(c)); }
+  for (const f of ['site/site.css', 'engine/engine.css']) assert.match(read(f), /\.ico\{[^}]*color:var\(--on,#fff\)/);
+  assert.doesNotMatch(read('engine/engine.css'), /input:focus[^}]*outline:0/, 'the search box keeps its focus ring');
+});

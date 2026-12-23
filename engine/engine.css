@@ -185,7 +185,7 @@ summary:hover{color:var(--ink)}
 .apps{list-style:none;margin:0;padding:0;display:grid;gap:0;border-bottom:1px solid var(--line-2)}
 .app{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px 18px;padding:20px 0;border-top:1px solid var(--line-2)}
 .app.off .ico{opacity:.45}
-.ico{width:64px;height:64px;border-radius:14px;display:grid;place-items:center;background:var(--c,#0b3a33);color:#fff;font:700 28px J,sans-serif;overflow:hidden}
+.ico{width:64px;height:64px;border-radius:14px;display:grid;place-items:center;background:var(--c,#0b3a33);color:var(--on,#fff);font:700 28px J,sans-serif;overflow:hidden}
 .ico img{width:100%;height:100%;object-fit:cover}
 .app .body{min-width:0}
 .app h3{font:700 20px/1.25 J,sans-serif;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
@@ -217,7 +217,7 @@ select{appearance:none;padding-right:34px;background:var(--bg) url("data:image/s
 .searchbox{position:relative;flex:1 1 280px;max-width:460px}
 .searchbox svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--ink-3);pointer-events:none}
 .searchbox input{padding-left:36px;min-height:40px}
-.searchbox input:focus,.tools select:focus{border-color:var(--accent);outline:0;}
+.searchbox input:focus,.tools select:focus{border-color:var(--accent)}
 .count{color:var(--ink-3);font-size:12px;margin-left:auto;font-variant-numeric:tabular-nums}
 .hint{margin:-4px 0 12px}
 .seg button{min-height:36px;padding:6px 14px;white-space:nowrap;border:0;background:none;color:var(--ink-2);font:600 14px J,sans-serif;cursor:pointer}

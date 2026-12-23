@@ -86,11 +86,11 @@
   const score = (a) => el('span', { class: 'score' }, ...(Number(a.stars_n) ? [stars(a.stars_avg), ` ${a.stars_avg} from ${a.stars_n} rating${Number(a.stars_n) === 1 ? '' : 's'}`] : ['No ratings yet']));
   // the app's own colour for its door, and whichever of white or black reads better on it
   const hue = (a) => (/^#[0-9a-f]{6}$/i.test(a.colour || '') ? a.colour : '#0b3a33');
-  function door(li, a) { const c = hue(a), l = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255).map((v) => (v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)), y = .2126 * l[0] + .7152 * l[1] + .0722 * l[2];
-    li.style.setProperty('--c', c); li.style.setProperty('--on', 1.05 / (y + .05) >= 4.5 ? '#fff' : '#000'); return li; }
+  const onto = (c) => { const l = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255).map((v) => (v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)), y = .2126 * l[0] + .7152 * l[1] + .0722 * l[2]; return 1.05 / (y + .05) >= 4.5 ? '#fff' : '#000'; };
+  function door(li, a) { const c = hue(a); li.style.setProperty('--c', c); li.style.setProperty('--on', onto(c)); return li; }
   function iconOf(a) {
     const box = el('span', { class: 'ico', 'aria-hidden': 'true' });
-    const letter = () => { box.replaceChildren(a.name.slice(0, 1).toUpperCase()); box.style.background = hue(a); };
+    const letter = () => { box.replaceChildren(a.name.slice(0, 1).toUpperCase()); box.style.background = hue(a); box.style.setProperty('--on', onto(hue(a))); };
     if (a.icon) { const i = el('img', { src: a.icon, alt: '', width: 72, height: 72, referrerpolicy: 'no-referrer' }); i.addEventListener('error', letter); box.append(i); } else letter();
     return box;
   }
