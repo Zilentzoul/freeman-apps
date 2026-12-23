@@ -84,21 +84,25 @@
   const known = (list) => (Array.isArray(list) ? list : []).map((a) => ({ ...a, open: safeUrl(a?.open_url), icon: safeUrl(a?.icon_url) })).filter((a) => a.open && a.name && /^[a-z0-9][a-z0-9-]*$/.test(a.id || ''));
   const stars = (n) => { const w = el('span', { class: 'stars', 'aria-hidden': 'true' }); w.append(el('span', { class: 'on', text: '★'.repeat(Math.round(n)) }), '★'.repeat(5 - Math.round(n))); return w; };
   const score = (a) => el('span', { class: 'score' }, ...(Number(a.stars_n) ? [stars(a.stars_avg), ` ${a.stars_avg} from ${a.stars_n} rating${Number(a.stars_n) === 1 ? '' : 's'}`] : ['No ratings yet']));
+  // the app's own colour for its door, and whichever of white or black reads better on it
+  const hue = (a) => (/^#[0-9a-f]{6}$/i.test(a.colour || '') ? a.colour : '#0b3a33');
+  function door(li, a) { const c = hue(a), l = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255).map((v) => (v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)), y = .2126 * l[0] + .7152 * l[1] + .0722 * l[2];
+    li.style.setProperty('--c', c); li.style.setProperty('--on', 1.05 / (y + .05) >= 4.5 ? '#fff' : '#000'); return li; }
   function iconOf(a) {
     const box = el('span', { class: 'ico', 'aria-hidden': 'true' });
-    const letter = () => { box.replaceChildren(a.name.slice(0, 1).toUpperCase()); box.style.background = /^#[0-9a-f]{6}$/i.test(a.colour || '') ? a.colour : '#3b4fd8'; };
-    if (a.icon) { const i = el('img', { src: a.icon, alt: '', width: 52, height: 52, referrerpolicy: 'no-referrer' }); i.addEventListener('error', letter); box.append(i); } else letter();
+    const letter = () => { box.replaceChildren(a.name.slice(0, 1).toUpperCase()); box.style.background = hue(a); };
+    if (a.icon) { const i = el('img', { src: a.icon, alt: '', width: 72, height: 72, referrerpolicy: 'no-referrer' }); i.addEventListener('error', letter); box.append(i); } else letter();
     return box;
   }
-  const openBtn = (a) => el('a', { class: 'btn white open', href: a.open, target: '_blank', rel: 'noopener', 'aria-label': `Open ${a.name}`, text: 'Open' });
+  const openBtn = (a, look = '') => el('a', { class: `btn ${look}open`, href: a.open, target: '_blank', rel: 'noopener', 'aria-label': `Open ${a.name}`, text: 'Open' });
   const addBtn = (a) => el('button', { class: 'btn add', type: 'button', 'aria-label': `Add ${a.name} to this ${THIS}`, onclick: () => showSteps(a), text: `Add to ${THIS}` });
   function paint() {
     const box = $('#apps'); box.removeAttribute('aria-busy');
     if (!apps.length) { box.replaceChildren(el('li', { class: 'empty', text: 'No apps are offered just now. New ones appear here by themselves.' })); return; }
-    box.replaceChildren(...apps.map((a) => el('li', { class: 'app', 'data-id': a.id },
-      el('div', { class: 'who' }, iconOf(a), el('div', {}, el('h2', { text: a.name }), el('p', { text: a.tagline || '' }))),
+    box.replaceChildren(...apps.map((a) => door(el('li', { class: 'app', 'data-id': a.id },
+      el('div', { class: 'who' }, iconOf(a), el('div', {}, el('h2', { text: a.name }), el('p', { text: a.tagline || '' })), openBtn(a)),
       el('p', { class: 'facts' }, a.version ? el('span', { text: `Version ${a.version}` }) : null, score(a)),
-      el('div', { class: 'acts' }, openBtn(a), addBtn(a), el('a', { class: 'btn ghost more', href: `#/app/${a.id}`, 'aria-label': `Details and reviews of ${a.name}`, text: 'Details and reviews' })))));
+      el('div', { class: 'acts' }, addBtn(a), el('a', { class: 'btn ghost more', href: `#/app/${a.id}`, 'aria-label': `Details and reviews of ${a.name}`, text: 'Details and reviews' }))), a)));
   }
   function note(text, again = true) { $('#note').textContent = text; $('#note').classList.toggle('hide', !text); $('#again').classList.toggle('hide', !text || !again); }
   async function load() {
@@ -183,7 +187,7 @@
       finally { send.disabled = false; }
     });
 
-    $('#apBody').replaceChildren(...[top, el('div', { class: 'acts' }, openBtn(a), addBtn(a), el('button', { class: 'btn ghost more', type: 'button', text: 'Show QR code', onclick: () => showCode(a) })),
+    $('#apBody').replaceChildren(...[top, el('div', { class: 'acts' }, openBtn(a, 'white '), addBtn(a), el('button', { class: 'btn ghost more', type: 'button', text: 'Show QR code', onclick: () => showCode(a) })),
       a.description && a.description !== a.tagline ? el('p', { class: 'about', text: a.description }) : null,
       n?.items?.length ? el('section', {}, el('h3', { text: `What\u2019s new in ${n.version}` }), el('ul', { class: 'news' }, ...n.items.slice(0, 8).map((t) => el('li', { text: t })))) : null,
       form, el('section', {}, el('h3', { text: 'What people say' }), bars, list, say, older)].filter(Boolean));

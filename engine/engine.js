@@ -3,7 +3,7 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
-  const APP_VERSION = '1.4.0';   // the same as version.json, which open pages compare with
+  const APP_VERSION = '2.0.0';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   // Arriving from a password-reset email: read before the library takes the link's secret part out of the address.
   const LINK = { token: /[#&]type=recovery(&|$)/.test(location.hash) && /[#&]access_token=([^&]+)/.exec(location.hash)?.[1], bad: /[#&]error(_code)?=/.test(location.hash) };

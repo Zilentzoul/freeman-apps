@@ -1,7 +1,14 @@
 {
-  "version": "1.4.0",
-  "date": "2026-12-22",
+  "version": "2.0.0",
+  "date": "2026-12-23",
   "notes": [
+    {
+      "version": "2.0.0",
+      "items": [
+        "A new look: one clear page for each section, larger icons, and light or dark to match your device.",
+        "Everything is where it was, and works as it did."
+      ]
+    },
     {
       "version": "1.4.0",
       "items": [

@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0e1013">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1715" media="(prefers-color-scheme: dark)">
 <title>LetxCode Apps</title>
 <meta name="description" content="Open every LetxCode app, or add it to your phone, tablet or computer: TimeMaster for school timetables, VoxPulse for school elections, and more.">
 <meta property="og:title" content="LetxCode Apps">
@@ -21,20 +22,13 @@
 <body>
 <header class="top">
   <img src="icon.png" alt="" width="28" height="28">
-  <span class="word">LetxCode</span><span class="sub">Apps</span>
+  <span class="word">LetxCode Apps</span>
   <span class="grow"></span>
   <a class="btn ghost" href="https://letxcode.netlify.app" rel="noopener">Our website</a>
 </header>
 <main id="main">
   <h1>Our apps, on whatever you use</h1>
   <p class="lede" id="lede">Open an app here, or add it to your device so it has its own icon.</p>
-  <section class="own" id="own" aria-label="LetxCode Apps itself">
-    <button class="scan hide" id="ownQr" type="button" aria-label="Show a larger QR code of this page"></button>
-    <p id="ownText"></p>
-    <a class="btn gold hide" id="download" href="https://github.com/Zilentzoul/freeman-apps/releases/latest/download/LetxCodeApps-setup-x64.exe">Download for Windows</a>
-    <button class="btn" id="addSelf" type="button">Keep this page as an app</button>
-    <button class="btn ghost" id="shareSelf" type="button">Show QR code</button>
-  </section>
   <p class="note hide" id="note" role="status"></p>
   <button class="btn hide" id="again" type="button">Try again</button>
   <ul class="apps" id="apps" aria-busy="true"></ul>
@@ -46,6 +40,13 @@
       <li><a href="https://github.com/Zilentzoul/freeman-apps/releases/latest/download/LetxCodeApps-setup-x64.exe">LetxCode Apps for Windows</a></li>
     </ul>
   </noscript>
+  <section class="own" id="own" aria-label="LetxCode Apps itself">
+    <button class="scan hide" id="ownQr" type="button" aria-label="Show a larger QR code of this page"></button>
+    <p id="ownText"></p>
+    <a class="btn gold hide" id="download" href="https://github.com/Zilentzoul/freeman-apps/releases/latest/download/LetxCodeApps-setup-x64.exe">Download for Windows</a>
+    <button class="btn" id="addSelf" type="button">Keep this page as an app</button>
+    <button class="btn ghost" id="shareSelf" type="button">Show QR code</button>
+  </section>
 </main>
 
 <dialog id="steps" aria-labelledby="stTitle">
