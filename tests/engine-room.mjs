@@ -768,7 +768,7 @@ for (const w of [320, 390, 768, 1024, 1440, 1920]) { // the sign-in at every wid
   if (process.env.SHOTS && [390, 1440, 1920].includes(w)) await page.screenshot({ path: `${process.env.SHOTS}/er-signin-${w}.png`, fullPage: true });
   const r = await page.evaluate(() => {
     const W = document.documentElement.clientWidth; const out = []; const small = [];
-    for (const e of document.querySelectorAll('main *')) {
+    for (const e of document.querySelectorAll('main *')) { if (e.closest('.sk svg')) continue;   // a sketch is four copies behind a window one copy wide
       const b = e.getBoundingClientRect(); if (!b.width) continue;
       if (b.right > W + 1) out.push(e.tagName + '.' + e.className);
       if (e.matches('button, input') && (b.height < 24 || b.width < 24)) small.push(e.tagName);
@@ -926,6 +926,16 @@ for (const w of [320, 390, 768, 1280, 1920]) { // every width: nothing past the 
     if (v === 'apps') ok(await page.evaluate(() => { const n = document.querySelector('#nav'); return n.scrollWidth <= n.clientWidth + 1; }), `${w}px: every section\u2019s button is on screen at once`);
     ok(!r.scroll && !r.out.length && !r.small.length, `${w}px ${v}: nothing past the edge, no tap target under 24 px`, JSON.stringify(r));
   }
+  await ctx.close();
+}
+// 2.1.0: the key by the sign-in
+for (const w of [320, 390, 1280]) {
+  const ctx = await br.newContext({ viewport: { width: w, height: 800 }, serviceWorkers: 'block' }), page = await ctx.newPage(), errs = []; page.on('pageerror', (e) => errs.push(e.message)); await wire(page, fakeDb()); await page.goto(BASE);
+  await page.waitForSelector('.sk.sks svg');
+  const g = await page.evaluate(() => { const s = document.querySelector('.sk'), r = s.getBoundingClientRect(), v = s.querySelector('svg').getBoundingClientRect(), k = document.querySelector('.lede'), q = document.createRange(); q.selectNodeContents(k); return { strip: Math.round(v.width / r.width), clear: q.getBoundingClientRect().top >= r.bottom - 1, over: document.documentElement.scrollWidth - innerWidth, hid: s.getAttribute('aria-hidden') }; });
+  ok(g.strip === 4 && g.clear && g.over <= 0 && g.hid === 'true' && !errs.length, `${w}px: the key stands clear of the heading`, JSON.stringify({ g, errs }));
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/lx-${w}.png` });
+  if (w === 390) { await page.waitForTimeout(5000); ok(!(await page.$('.sks-on')), 'and rests'); }
   await ctx.close();
 }
 await br.close(); srv.close();

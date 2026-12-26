@@ -3,7 +3,7 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
-  const APP_VERSION = '2.0.0';   // the same as version.json, which open pages compare with
+  const APP_VERSION = '2.1.0';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   // Arriving from a password-reset email: read before the library takes the link's secret part out of the address.
   const LINK = { token: /[#&]type=recovery(&|$)/.test(location.hash) && /[#&]access_token=([^&]+)/.exec(location.hash)?.[1], bad: /[#&]error(_code)?=/.test(location.hash) };
@@ -134,7 +134,7 @@
     return { input, hide: () => shown(false),
       box: el('div', { class: 'f pw' }, el('label', { for: id, text: label }), el('div', { class: 'pwbox' }, input, reveal), hint ? el('small', { class: 'hint', text: hint }) : null, caps) };
   }
-  const swapForm = (form) => { $('form.signin').replaceWith(form); $('input:not([hidden])', form).focus(); };
+  const swapForm = (form) => { $('form.signin').replaceWith(form); sketch(); $('input:not([hidden])', form).focus(); };
   const NO_MATCH = 'That username or email and password do not match.';
 
   function signInForm(msg = '') {
@@ -143,7 +143,7 @@
     const pass = passField('password', 'Password', 'current-password');
     const go = el('button', { class: 'btn gold block', type: 'submit', text: 'Sign in' });
     const form = el('form', { class: 'signin', novalidate: true, 'aria-labelledby': 'siTitle' },
-      el('h1', { id: 'siTitle', text: 'Sign in' }),
+      el('span', { class: 'sk sk-door', 'data-sk': 'key', 'aria-hidden': 'true' }), el('h1', { id: 'siTitle', text: 'Sign in' }),
       el('p', { class: 'lede', text: 'Use the LetxCode owner account. Other accounts are signed out straight away.' }),
       el('label', { class: 'f', for: 'login' }, el('span', { text: 'Username or email' })), login,
       pass.box, go, err,
@@ -173,6 +173,13 @@
       });
     });
     return form;
+  }
+  // 2.1.0: the key by the sign-in is drawn once the page is idle; never on a slow line or with data saving
+  function sketch() {
+    const n = navigator.connection || {};
+    if (window.LXSketch) { window.LXSketch.mount(document.body); return; }
+    if (n.saveData || /2g/.test(n.effectiveType || '') || $('#lx-sk')) return;
+    (window.requestIdleCallback || ((f) => setTimeout(f, 300)))(() => { const s = el('script', { id: 'lx-sk', src: 'sketch.js' }); s.onload = () => window.LXSketch.mount(document.body); document.head.append(s); }, { timeout: 4000 });
   }
   const NOT_OWNER = 'This sign-in is not LetxCode\u2019s owner, so it was signed out.';
 
@@ -264,6 +271,7 @@
         el('p', { text: 'Add and order apps, see each one\u2019s version as it is checked every hour, answer reviews, and keep an eye on the database behind it all.' })),
       el('div', { class: 'board' }, el('h3', { text: 'In the launcher now' }), live, liveNote));
     put(el('div', { class: 'gate' }, el('div', { class: 'formside' }, el('div', { class: 'lockup' }, el('img', { src: 'icons/icon.svg', alt: '', width: 32, height: 32 }), el('div', {}, el('b', { text: 'LetxCode' }), el('span', { text: 'Engine Room' }))), form), side));
+    sketch();
     $('input:not([hidden])', form).focus();
 
     sb.rpc('lx_catalog').then(({ data, error }) => {
