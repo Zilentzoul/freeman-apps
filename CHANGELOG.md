@@ -1,5 +1,8 @@
 # Changelog
 
+## Engine Room 2.1.0 - 2026-12-26
+- **A small hand-drawn key by the sign-in.** Its lines move for four seconds, then rest. It is not fetched on a slow line or with data saving, and stays still for anyone who asked their device for less motion. The launcher and the LetxCode Apps page have not changed. No database change.
+
 ## [2.0.0] and Engine Room 2.0.0 - 2026-12-23
 A new design for the Windows launcher, the LetxCode Apps page and the Engine Room. Everything is where it was, and works as it did. No database change.
 - **A row of doors.** Each app is a panel in its own colour, with its real icon and its name large. On the LetxCode Apps page the whole panel opens the app.

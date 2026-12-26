@@ -1,7 +1,13 @@
 {
-  "version": "2.0.0",
-  "date": "2026-12-23",
+  "version": "2.1.0",
+  "date": "2026-12-26",
   "notes": [
+    {
+      "version": "2.1.0",
+      "items": [
+        "A small hand-drawn key by the sign-in. It moves for a few seconds, then rests."
+      ]
+    },
     {
       "version": "2.0.0",
       "items": [
