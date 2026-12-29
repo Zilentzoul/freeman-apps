@@ -32,15 +32,15 @@ grant execute on function t_ok(boolean,text), t_err(text,text,text), t_as(text,t
 \echo '── 1: tables are closed, helpers clean'
 select t_ok(not has_table_privilege(r, 'public.' || t, 'select') and not has_table_privilege(r, 'public.' || t, 'insert'),
             r || ' has no rights on ' || t)
-  from unnest(array['lx_apps','lx_versions','lx_checks','lx_ratings','lx_rate_log','lx_owners','lx_activity','lx_pending','lx_secret','lx_copies','lx_awake','lx_signin_tries']) t,
+  from unnest(array['lx_apps','lx_versions','lx_checks','lx_ratings','lx_rate_log','lx_owners','lx_activity','lx_pending','lx_secret','lx_copies','lx_awake','lx_signin_tries','lx_room','lx_room_apps']) t,
        unnest(array['anon','authenticated']) r;
-select t_ok((select bool_and(relrowsecurity) and count(*) = 12 from pg_class
-             where relnamespace = 'public'::regnamespace and relkind = 'r' and relname like 'lx\_%'), 'row security is on for all 12 tables');
+select t_ok((select bool_and(relrowsecurity) and count(*) = 14 from pg_class
+             where relnamespace = 'public'::regnamespace and relkind = 'r' and relname like 'lx\_%'), 'row security is on for all 14 tables');
 select t_ok(public.lx_clean(E'a\u202eb\u0007c', 10) = 'abc', 'cleaning strips direction marks and control characters');
 select t_ok(public.lx_clean('  abcdef  ', 3) = 'abc', 'and trims and cuts to length');
 select t_ok(public.lx_is_version('2.11.0') and public.lx_is_version('1') and not public.lx_is_version('latest') and not public.lx_is_version('1.2.3.4.5'), 'versions are dotted numbers');
 select t_ok(not public.lx_https('http://x.y') and public.lx_https('https://x.y/a') and not public.lx_https('https://') and not public.lx_https(null), 'only https addresses');
-select t_ok(public.lx_version() = '1.2.0', 'the database reports 1.2.0');
+select t_ok(public.lx_version() = '1.3.0', 'the database reports 1.3.0');
 
 \echo '── 2: the public catalog'
 reset role;
@@ -266,7 +266,7 @@ select t_ok((select string_agg(r->>'name', ',') from jsonb_array_elements(lx_rev
 select t_ok((select string_agg(r->>'name', ',') from jsonb_array_elements(lx_reviews_admin('published', 0, null, null, '100%')) r) = 'Ama' and lx_reviews_admin('published', 0, null, null, '1_0') = '[]'::jsonb, 'with % and _ taken as plain text');
 select t_ok(lx_reviews_admin('published', 0, null, null, 'no review says this') = '[]'::jsonb, 'and searched by words');
 select t_err($$select lx_reviews_admin('published', 0, null, 9)$$, 'BAD_INPUT', 'stars outside 1 to 5 are refused');
-select t_ok((lx_system()->>'version') = lx_version() and (lx_system()->>'tables')::int = 12 and (lx_system()->>'tables_without_rls')::int = 0 and (lx_system()->>'api_grants')::int = 0, 'the System check counts 11 tables, none without row security, no rights for the public');
+select t_ok((lx_system()->>'version') = lx_version() and (lx_system()->>'tables')::int = 14 and (lx_system()->>'tables_without_rls')::int = 0 and (lx_system()->>'api_grants')::int = 0, 'the System check counts 14 tables, none without row security, no rights for the public');
 reset role;
 grant select on lx_versions to anon;
 select t_as('authenticated', null, 'felix@example.com');
@@ -481,3 +481,22 @@ delete from lx_signin_tries;
 select t_ok((select prosrc ~ 'advisory_xact_lock\(hashtextextended\(v_nh' from pg_proc where proname = 'lx_sign_in_email'), 'tries at one username are counted one after the other');
 select t_as('anon', '41.66.200.77'); select lx_sign_in_email('41.66.200.77', 'x') \g /dev/null
 reset role; select t_ok((select bool_and(name_hash <> ip_hash) from lx_signin_tries), 'an address typed as a username never shares a lock with that connection');
+
+\echo '── 1.3.0 Storage'
+delete from lx_signin_tries;
+select t_as('anon'); select t_err($$select lx_room_get()$$, 'permission denied', 'the public can''t read it'); select t_err($$select room_report('00000000000000000000000000000000aa')$$, 'NOT_ALLOWED', 'with no key set, the reader''s door is shut'); select t_err($$select room_board('00000000000000000000000000000000aa', '[]')$$, 'NOT_ALLOWED', 'and the board''s'); reset role;
+select t_as('authenticated', null, 'someone@example.com'); select t_err($$select lx_room_get()$$, 'NOT_OWNER', 'a login that is not the owner''s sees nothing'); select t_err($$select lx_room_set('{"plan":"pro"}')$$, 'NOT_OWNER', 'and changes nothing'); reset role;
+select t_as('authenticated', null, 'felix@example.com');
+select t_ok((lx_room_get()->'space'->>'used')::bigint > 1000000 and jsonb_array_length(lx_room_get()->'plans') = 3, 'the owner reads how full the database is');
+select t_ok((lx_room_set('{"plan":"pro"}')->'space'->>'limit_mb')::int = 8192 and (lx_room_get()->'files'->>'limit_mb')::int = 102400, 'the plan sets every limit');
+select t_err($$select lx_room_set('{"plan":"huge"}')$$, 'BAD_ROOM', 'a plan that does not exist is refused'); select t_err($$select lx_room_set('{"plan":"own","space_mb":5}')$$, 'BAD_ROOM', 'and a limit too small to be true');
+reset role; select t_ok((select detail->>'plan' = 'pro' from lx_activity where action = 'set_room' order by id desc limit 1), 'the change is in Activity');
+update lx_room set reader_key = encode(sha256(convert_to('a-key-only-for-this-test-0123456789', 'UTF8')), 'hex'), plan = 'free';
+select t_as('anon');
+select t_ok((room_report('a-key-only-for-this-test-0123456789', '{"account":"Team account","used":15000000000,"limit":16106127360,"sheets":[{"name":"Interns","cells":7500000}]}')->'google'->0->'drive'->>'state') = 'full', 'the right key leaves the Google reading');
+select t_ok(room_board('a-key-only-for-this-test-0123456789', '[{"app":"TimeMaster","plan_name":"Free","space":{"used":450000000,"limit":524288000,"pct":85.8,"state":"warn","x":"<b>"},"files":{"used":0,"limit":1073741824,"pct":0,"state":"ok"}},{"app":"Sankofa"}]') = 2, 'and every app''s numbers');
+select t_ok(room_board('a-key-only-for-this-test-0123456789', '[{"app":"TimeMaster"}]') = 1, 'an app that did not answer');
+select t_err($$select room_board('a-key-only-for-this-test-0123456789', '{"app":"x"}')$$, 'BAD_READING', 'a board that is not a list is refused'); select t_err($$select room_board('a-key-only-for-this-test-0123456789', '[{"app":"TimeMaster","space":{"used":"lots"}}]')$$, 'BAD_READING', 'and words for numbers');
+reset role; select t_as('authenticated', null, 'felix@example.com');
+select t_ok((select (x->>'ok')::boolean is false and x->'space'->>'state' = 'warn' and not (x->'space') ? 'x' from jsonb_array_elements(lx_room_get()->'apps') x where x->>'app' = 'TimeMaster'), 'keeps its last numbers and says so, and nothing else that was sent is kept');
+reset role; delete from lx_room_apps; update lx_room set reader_key = null, plan = 'auto', google = '[]';

@@ -1,5 +1,10 @@
 # Changelog
 
+## Engine Room 2.2.0 and database 1.3.0 - 2026-12-28
+- **Storage.** A bar for the database, the files, Google Drive and the Google Sheets: how full each is, and what to do when one is nearly full. Under it, every other app's database and files, as they were last night.
+- **Every limit follows your Supabase plan.** Choose the plan once, and all the limits move with it; a bigger computer is noticed by itself.
+- A small script in the owner's Google account reads Drive and the Sheets once a night. The launcher, the LetxCode site and the apps never wait for it, and have not changed.
+
 ## Engine Room 2.1.0 - 2026-12-26
 - **A small hand-drawn key by the sign-in.** Its lines move for four seconds, then rest. It is not fetched on a slow line or with data saving, and stays still for anyone who asked their device for less motion. The launcher and the LetxCode Apps page have not changed. No database change.
 
