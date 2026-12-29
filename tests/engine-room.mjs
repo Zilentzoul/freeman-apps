@@ -113,7 +113,15 @@ async function wire(page, db, { owner = true, copy = undefined, saved = undefine
           && (!body.p_stars || r.stars === body.p_stars) && (!q || (r.review + ' ' + r.name).toLowerCase().includes(q))));
       }
       case 'lx_moderate': for (const r of db.reviews) if (body.p_ids.includes(r.id)) r.status = body.p_action === 'publish' ? 'published' : 'hidden'; return json(200, body.p_ids.length);
-      case 'lx_system': return json(200, { version: '1.2.0', tables: 12, last_visit_at: iso(visit), last_copy_at: iso(copy), last_saved_at: db.savedCopy ? new Date().toISOString() : iso(saved), tables_without_rls: 0, api_grants: 0, checks_set_up: true, failing: 1, owners: 1,
+      case 'lx_room_get': case 'lx_room_set': {
+        if (db.noRoom) return json(404, { code: 'PGRST202', message: 'Could not find the function public.lx_room_get without parameters in the schema cache' });
+        if (body.p) { db.calls.push('room:' + JSON.stringify(body.p)); if (body.p.warn >= body.p.stop) return json(400, { code: 'P0001', message: 'BAD_ROOM: Use whole numbers: limits of at least 100 MB, and a warning below the point where it counts as full.' }); db.plan = body.p.plan; }
+        const P = db.plan || 'auto', big = P === 'pro', full = (used, limit) => { const pct = Math.round(1000 * used / limit) / 10; return { used, limit, pct, state: pct >= 90 ? 'full' : pct >= 70 ? 'warn' : 'ok' }; }, M = 2 ** 20;
+        return json(200, { plan: big ? 'pro' : 'free', plan_name: big ? 'Pro' : 'Free', picked: P, seen: 'free', warn: 70, stop: 90, plans: [{ code: 'free', name: 'Free', space_mb: 500, files_mb: 1024 }, { code: 'pro', name: 'Pro', space_mb: 8192, files_mb: 102400 }, { code: 'team', name: 'Team', space_mb: 8192, files_mb: 102400 }],
+          space: { ...full(30 * M, (big ? 8192 : 500) * M), limit_mb: big ? 8192 : 500 }, files: { ...full(0, (big ? 102400 : 1024) * M), limit_mb: big ? 102400 : 1024, files: 0 }, big: [],
+          google: [{ account: 'Team account', at: now, old: false, drive: { ...full(12e9, 15 * 1024 * M), ours: 4 * M }, sheets: [{ name: XSS, ...full(9.7e6, 1e7) }] }],
+          apps: [{ app: 'TimeMaster', at: now, ok: true, plan: 'Free', space: full(37 * M, 500 * M), files: full(0, 1024 * M) }, { app: 'Sankofa', at: now, ok: false }] }); }
+      case 'lx_system': return json(200, { version: '1.3.0', tables: 12, last_visit_at: iso(visit), last_copy_at: iso(copy), last_saved_at: db.savedCopy ? new Date().toISOString() : iso(saved), tables_without_rls: 0, api_grants: 0, checks_set_up: true, failing: 1, owners: 1,
         jobs: [{ name: 'lx-check', active: true, last_run: now, last_status: 'succeeded' }, { name: 'lx-collect', active: true, last_run: now, last_status: 'succeeded' }],
         last_check_at: now, last_ok_at: now, checked_at: now });
       case 'lx_activity_list': {
@@ -937,6 +945,20 @@ for (const w of [320, 390, 1280]) {
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/lx-${w}.png` });
   if (w === 390) { await page.waitForTimeout(5000); ok(!(await page.$('.sks-on')), 'and rests'); }
   await ctx.close();
+}
+// 2.2.0: Storage
+for (const w of [320, 390, 768, 1280]) {
+  const ctx = await br.newContext({ viewport: { width: w, height: 800 }, serviceWorkers: 'block' }), page = await ctx.newPage(), errs = [], db = fakeDb(); page.on('pageerror', (e) => errs.push(e.message)); await wire(page, db); await page.goto(BASE);
+  await page.fill('#login', db.owner); await page.fill('#password', db.password); await page.keyboard.press('Enter'); await page.waitForSelector('#nav:not(.hide)');
+  await page.click('#nav [data-view=storage]'); await page.waitForSelector('.rooms li'); const t = await page.innerText('#main');
+  ok(/30 MB of 500 MB/.test(t) && /Google Drive, Team account/.test(t) && /Nearly full\. Empty the bin/.test(t) && /Full\. Google will soon refuse/.test(t) && /TimeMaster/.test(t) && /37 MB of 500 MB/.test(t) && /not answered yet/.test(t), `${w}px: Storage shows LetxCode's own bars and every other app's`, t);
+  ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${w}px: nothing past the edge`); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/lx-room-${w}.png`, fullPage: true });
+  if (w === 390) {
+    await page.click('text=Change the plan'); ok(!(await page.isVisible('#plS')), 'own numbers wait until they are wanted'); await page.check('[value=own]'); ok(await page.isVisible('#plS'), 'and then show'); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/lx-room-plan.png` });
+    await page.fill('#plW', '95'); await page.click('#plYes'); await page.waitForSelector('#plErr:not(.hide)'); ok(/warning below/.test(await page.innerText('#plErr')), 'a setting that can\u2019t be right is explained'); await page.fill('#plW', '70'); await page.check('[value=pro]'); await page.click('#plYes'); await page.waitForFunction(() => /30 MB of 8 GB/.test(document.querySelector('#main').innerText)); ok(db.calls.some((c) => c === 'room:{"plan":"pro","warn":70,"stop":90}'), 'Pro moves the limits, and only the plan and the two percentages are sent');
+    db.noRoom = true; await page.click('text=Read again'); await page.waitForSelector('.err'); ok(/database update 1\.3\.0/.test(await page.innerText('#main')), 'before the database update, the page says so');
+  }
+  ok(!errs.length && !(await page.evaluate(() => window.__pwned)), `${w}px: no errors, and a Sheet\u2019s name is only ever text`, errs.join()); await ctx.close();
 }
 await br.close(); srv.close();
 console.log(`\n${pass} passed, ${fail} failed`);

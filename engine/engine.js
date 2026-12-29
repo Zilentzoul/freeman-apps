@@ -3,7 +3,7 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
-  const APP_VERSION = '2.1.0';   // the same as version.json, which open pages compare with
+  const APP_VERSION = '2.2.0';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   // Arriving from a password-reset email: read before the library takes the link's secret part out of the address.
   const LINK = { token: /[#&]type=recovery(&|$)/.test(location.hash) && /[#&]access_token=([^&]+)/.exec(location.hash)?.[1], bad: /[#&]error(_code)?=/.test(location.hash) };
@@ -307,7 +307,7 @@
     for (const b of document.querySelectorAll('#nav button')) {
       if (b.dataset.view === here) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     }
-    ({ apps: showApps, edit: showEdit, reviews: showReviews, system: showSystem, activity: showActivity, account: showAccount })[v](arg);
+    ({ apps: showApps, edit: showEdit, reviews: showReviews, system: showSystem, storage: showStorage, activity: showActivity, account: showAccount })[v](arg);
     main.focus({ preventScroll: true }); scrollTo(0, 0);
   }
 
@@ -898,13 +898,68 @@
       el('ul', { class: 'checks' }, ...items));
   }
 
+  // ── Storage ──
+  // 2.2.0: how full LetxCode's database, files, Google Drive and Google Sheets are, against the Supabase plan, and the last
+  // night's numbers of every other app. Read only when this page is opened; the launcher and the apps never wait for it.
+  const size = (b) => { const t = (n, d) => String(+n.toFixed(d)); return b >= 2 ** 40 ? `${t(b / 2 ** 40, 1)} TB` : b >= 2 ** 30 ? `${t(b / 2 ** 30, b < 10 * 2 ** 30 ? 1 : 0)} GB` : b >= 2 ** 20 ? `${t(b / 2 ** 20, b < 10 * 2 ** 20 ? 1 : 0)} MB` : `${Math.max(b ? 1 : 0, Math.round(b / 1024))} KB`; };
+  const cells = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)} million` : Math.round(n).toLocaleString('en-GB'));
+  const SAY = { space: { warn: 'Remove what is no longer needed, or move to a bigger plan.', full: 'Move to a bigger plan soon: when no room is left, nothing more can be saved.' },
+    files: { warn: 'Old files can go, or the plan can grow.', full: 'New files may be refused soon. Move to a bigger plan.' },
+    drive: { warn: 'Empty the bin in Drive, or move to a bigger Google plan.', full: 'Backups can’t be saved and mail stops when Drive is full. Make room, or move to a bigger Google plan.' },
+    sheet: { warn: 'Move old rows out of this Sheet.', full: 'Google will soon refuse new rows in this Sheet. Move old rows out of it.' } };
+  function roomRow(name, m, kind, about = '', unit = size, tail = '') {
+    const bar = m.limit ? el('div', { class: `bar ${m.state}`, role: 'img', 'aria-label': `${m.pct}% used` }, el('i', { style: { width: `${Math.min(100, Math.max(.6, m.pct))}%` } })) : null;
+    return el('li', {}, el('div', { class: 'rm-t' }, el('b', { text: name }), el('span', { text: m.limit ? `${unit(m.used)} of ${unit(m.limit)}${tail}` : `${unit(m.used)}, with no limit` })), bar,
+      el('p', {}, m.limit ? `${m.pct}% used. ` : '', m.state !== 'ok' ? el('b', { class: m.state, text: m.state === 'full' ? 'Full. ' : 'Nearly full. ' }) : null, m.state !== 'ok' ? `${SAY[kind][m.state]} ` : '', about));
+  }
+  let room = null;
+  async function showStorage() {
+    loading();
+    try { room = await rpc('lx_room_get'); } catch (e) {
+      if (!here('storage')) return undefined;
+      return failed(/lx_room_get/.test(String(e.message)) ? new Error('NOT_YET: Storage shows once the database update 1.3.0 has been run in Supabase.') : e, showStorage);
+    }
+    if (here('storage')) drawStorage();
+  }
+  function drawStorage() {
+    const R = room, own = [roomRow('Database', R.space, 'space', 'The launcher, the LetxCode site, joining and the app checks.'), roomRow('Files', R.files, 'files', R.files.files ? `${R.files.files} file${R.files.files == 1 ? '' : 's'} in the store.` : 'LetxCode keeps no files here.')];
+    for (const a of R.google || []) {
+      own.push(roomRow(`Google Drive, ${a.account}`, a.drive, 'drive', `${a.drive.ours ? `${size(a.drive.ours)} of it is LetxCode’s Sheets and files. ` : ''}Gmail and Photos fill the same room.${a.old ? ' This reading is more than three days old.' : ''}`));
+      const s = (a.sheets || [])[0]; if (s) own.push(roomRow(`${a.sheets.length > 1 ? 'Fullest Google Sheet' : 'Google Sheet'}: ${s.name}`, s, 'sheet', 'Google lets one Sheet hold 10 million cells.', cells, ' cells'));
+    }
+    const plan = R.picked === 'auto' ? (R.plan === 'free' ? 'Limits follow Supabase’s Free plan. If you have moved to a bigger one, choose it here.' : `Limits follow Supabase’s ${R.plan_name} plan, seen from the size of its computer.`) : R.picked === 'own' ? 'Limits are your own numbers.' : `Limits follow Supabase’s ${R.plan_name} plan.`;
+    const others = R.apps || [], waiting = 'shows here after the first night the Storage reader has run in your Google account.';
+    put(header('Storage', 'How much room is left, and what is filling it. No app waits for this page: it reads only when you open it.', el('button', { class: 'btn', type: 'button', text: 'Read again', onclick: showStorage }), el('button', { class: 'btn gold', type: 'button', text: 'Change the plan', onclick: askPlan })),
+      el('section', {}, el('h2', { text: 'LetxCode' }), el('p', { class: 'muted', text: `${plan} You are warned at ${R.warn}%.${R.plan === 'free' ? ' On Free, every database in the same Supabase account shares this room.' : ''}` }), el('ul', { class: 'rooms' }, ...own), (R.google || []).length ? null : el('p', { class: 'muted', text: `Google Drive and Google Sheets: what they use ${waiting}` })),
+      el('section', {}, el('h2', { text: 'Every other app' }), others.length ? el('p', { class: 'muted', text: 'Read once a night. Change an app’s plan in that app’s own Storage page.' }) : el('p', { class: 'muted', text: `How full each app is ${waiting}` }),
+        ...others.map((a) => el('div', {}, el('h3', { text: a.app }), a.space ? el('ul', { class: 'rooms' }, roomRow('Database', a.space, 'space', a.plan ? `${a.plan} plan. ` : ''), roomRow('Files', a.files, 'files')) : null, el('p', { class: 'muted', text: a.ok ? `Read ${ago(a.at)}.` : a.space ? `It did not answer last night. These numbers are from ${ago(a.at)}.` : 'It has not answered yet.' })))));
+  }
+  function askPlan() {
+    const R = room, now = (R.plans.find((p) => p.code === R.seen) || {}).name || 'Free', d = $('#plan'), err = $('#plErr'); err.classList.add('hide');
+    const pick = (k, t, x) => el('label', {}, el('input', { type: 'radio', name: 'plan', value: k, checked: k === R.picked }), el('span', {}, el('b', { text: t }), el('small', { text: x })));
+    const num = (id, t, v) => el('label', { class: 'num' }, el('span', { text: t }), el('input', { id, type: 'text', inputmode: 'numeric', value: String(v) }));
+    const mine = el('div', { class: 'nums', hidden: R.picked !== 'own' }, num('plS', 'Database, in MB', R.space.limit_mb), num('plF', 'Files, in MB', R.files.limit_mb));
+    const set = el('div', { class: 'picks', role: 'radiogroup', 'aria-label': 'Plan', onchange: () => { mine.hidden = $('input:checked', set).value !== 'own'; } },
+      pick('auto', 'Let the Engine Room tell', `${now} now. It moves up by itself when the database’s computer grows. Choose the plan yourself if it doesn’t.`), ...R.plans.map((p) => pick(p.code, p.name, `${size(p.space_mb * 2 ** 20)} database, ${size(p.files_mb * 2 ** 20)} files`)), pick('own', 'My own numbers', 'For add-ons, or a limit you set in Supabase.'));
+    $('#plBody').replaceChildren(set, mine, el('div', { class: 'nums' }, num('plW', 'Warn at, percent', R.warn), num('plX', 'Call it full at, percent', R.stop)));
+    $('#plNo').onclick = () => d.close();
+    $('#plYes').onclick = (e) => busy(e.currentTarget, async () => {
+      try {
+        const n = (id) => { const v = $(id).value.trim(); if (!/^\d+$/.test(v)) throw new Error('BAD_ROOM: Use whole numbers.'); return Number(v); };
+        const p = { plan: $('input:checked', set).value, warn: n('#plW'), stop: n('#plX') }; if (p.plan === 'own') Object.assign(p, { space_mb: n('#plS'), files_mb: n('#plF') });
+        room = { ...await rpc('lx_room_set', { p }) }; d.close(); if (here('storage')) drawStorage(); toast('Saved.');
+      } catch (x) { err.textContent = plain(x); err.classList.remove('hide'); }
+    });
+    d.showModal();
+  }
+
   // ── Activity ────────────────────────────────────────────────────────────────────────────────────
   let actPage = 0;
   const nameOf = (id) => apps.find((a) => a.id === id)?.name || id;
   const ACTION = {
     save_app: (d, id) => `Saved ${d.name || id}`, order_apps: () => 'Changed the order of the apps', set_listed: (d, id) => `${d.listed ? 'Showed' : 'Hid'} ${nameOf(id)}`,
     remove_app: (d, id) => `Removed ${nameOf(id)}`, moderate: (d, id) => `${{ publish: 'Published', hide: 'Hid', delete: 'Deleted' }[d.action] || 'Changed'} ${d.count} review${d.count == 1 ? '' : 's'}${id ? ` of ${nameOf(id)}` : ''}`,
-    check_now: (d, id) => `Checked ${nameOf(id)}\u2019s version`, save_copy: () => 'Saved a copy of everything',
+    check_now: (d, id) => `Checked ${nameOf(id)}\u2019s version`, save_copy: () => 'Saved a copy of everything', set_room: (d) => `Chose the Supabase plan: ${d.plan === 'auto' ? 'let the Engine Room tell' : d.plan === 'own' ? 'own numbers' : d.plan}`,
     set_username: (d) => d.removed ? 'Stopped using a username' : 'Changed the username', set_password: () => 'Changed the password',
   };
   let actQuery = '', actKind = 'all';
