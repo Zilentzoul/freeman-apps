@@ -1,7 +1,15 @@
 {
-  "version": "2.3.0",
+  "version": "2.4.0",
   "date": "2026-12-30",
   "notes": [
+    {
+      "version": "2.4.0",
+      "items": [
+        "Maintenance: tick apps, press one button, and every address is looked at from outside on both hosts. The report comes to your email as a PDF.",
+        "It can check by itself every day, once a week or once a month, and email you only when something needs you.",
+        "It says what is new since the last check and what was put right."
+      ]
+    },
     {
       "version": "2.3.0",
       "items": [

@@ -1,5 +1,12 @@
 # Changelog
 
+## Engine Room 2.4.0 and database 1.4.0 - 2026-12-30
+- **Maintenance.** Tick whole apps or single addresses and press one button. Every address is looked at from outside, on both hosts, the way a visitor's phone does: does it open, is it the right page, do both hosts have the same version, are its files and links there, is a secret key showing, is it protected, can it be installed. Databases are asked as a stranger would ask: awake, sign-up closed, private records refused.
+- **The report comes by email as a PDF**, and stays in the Engine Room. It starts with what needs you, says what is new since the last check and what was put right, and ends with what a check like this can't see.
+- **By itself, if you like:** every day, once a week or on the first of the month, at your hour. It can stay quiet when all is fine.
+- Add, edit or delete an address. Forty are there to begin with.
+- For whoever works on it: the checking is done by `apps-script/Care.gs`, beside `Enquiries.gs` in the owner's own Google account, with a one-time code from the database. It signs in nowhere and changes nothing. `node tests/care.test.mjs` tests the rules and the script; `node tests/care-page.mjs` the page.
+
 ## Engine Room 2.3.0 - 2026-12-30
 - **An opening.** The LetxCode Apps page and the Engine Room each open with their own mark, which then goes to its place in the bar. It comes when the page is opened, not on a reload or from a link; a tap or a key skips it; it stays still for anyone who asked for less movement. No database change.
 
