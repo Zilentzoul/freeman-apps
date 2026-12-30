@@ -1,7 +1,13 @@
 {
-  "version": "2.2.0",
-  "date": "2026-12-28",
+  "version": "2.3.0",
+  "date": "2026-12-30",
   "notes": [
+    {
+      "version": "2.3.0",
+      "items": [
+        "The Engine Room opens with its own mark: the two brackets close, the centre lands, and it goes to its place in the bar. A tap skips it, and it stays still for anyone who asked for less movement."
+      ]
+    },
     {
       "version": "2.2.0",
       "items": [

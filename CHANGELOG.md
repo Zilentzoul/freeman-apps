@@ -1,5 +1,8 @@
 # Changelog
 
+## Engine Room 2.3.0 - 2026-12-30
+- **An opening.** The LetxCode Apps page and the Engine Room each open with their own mark, which then goes to its place in the bar. It comes when the page is opened, not on a reload or from a link; a tap or a key skips it; it stays still for anyone who asked for less movement. No database change.
+
 ## Engine Room 2.2.0 and database 1.3.0 - 2026-12-28
 - **Storage.** A bar for the database, the files, Google Drive and the Google Sheets: how full each is, and what to do when one is nearly full. Under it, every other app's database and files, as they were last night.
 - **Every limit follows your Supabase plan.** Choose the plan once, and all the limits move with it; a bigger computer is noticed by itself.

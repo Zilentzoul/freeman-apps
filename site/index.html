@@ -16,14 +16,18 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png" sizes="180x180">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="open.css">
 <script src="qr.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
+<div class="launch" id="launch" aria-hidden="true" data-ready="#apps" data-to=".top img"><div class="launch-bg"></div><div class="launch-in"><div class="launch-mark"><i></i><svg class="o-l" viewBox="0 0 64 64"><path d="M14 20 30 32 14 44"/></svg><svg class="o-r" viewBox="0 0 64 64"><path d="M50 20 34 32 50 44"/></svg></div><div class="launch-words"><p class="launch-name">LetxCode Apps</p><p class="launch-line">Every app, ready to open</p></div></div><p class="launch-wait">Still opening. The connection is slow.</p></div>
+<script src="open.js"></script>
 <header class="top">
   <img src="icon.png" alt="" width="28" height="28">
   <span class="word">LetxCode Apps</span>
   <span class="grow"></span>
+  <a class="btn ghost" href="https://letxcode-team.netlify.app/help/" rel="noopener">Get help</a>
   <a class="btn ghost" href="https://letxcode.netlify.app" rel="noopener">Our website</a>
 </header>
 <main id="main">

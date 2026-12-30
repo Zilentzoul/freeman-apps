@@ -102,7 +102,7 @@ for (const [dev, want, not] of [['ios', /Safari.*Add to Home Screen/s, /Download
 { // QR codes: from a computer to a phone, and from one phone to another
   const HOME = 'https://letxcode-apps.netlify.app/';
   const { ctx, page, errs } = await open('windows', { w: 1200 }); await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://localhost:8153' });
-  await page.waitForSelector('#ownQr svg'); ok(await readQr(br, await page.locator('#ownQr').screenshot()) === HOME, 'on a computer, a code at the top opens this page on a phone');
+  await page.waitForSelector('#ownQr svg'); await page.waitForSelector('#launch', { state: 'detached' }); ok(await readQr(br, await page.locator('#ownQr').screenshot()) === HOME, 'on a computer, a code at the top opens this page on a phone');
   await page.click(card('timemaster') + ' .add'); await page.waitForSelector('#steps[open]'); ok(!(await page.isVisible('#steps .qr')), 'the steps for this computer have no code');
   await page.selectOption('#device', 'ios'); await page.waitForSelector('#steps .qr svg');
   ok(await readQr(br, await page.locator('#steps .qr').screenshot()) === HOME + '#/app/timemaster' && /Scan/.test(await page.textContent('#steps ol')), 'choosing a phone there gives a code to scan with it');
