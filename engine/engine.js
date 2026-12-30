@@ -3,7 +3,7 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
-  const APP_VERSION = '2.3.0';   // the same as version.json, which open pages compare with
+  const APP_VERSION = '2.4.0';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   // Arriving from a password-reset email: read before the library takes the link's secret part out of the address.
   const LINK = { token: /[#&]type=recovery(&|$)/.test(location.hash) && /[#&]access_token=([^&]+)/.exec(location.hash)?.[1], bad: /[#&]error(_code)?=/.test(location.hash) };
@@ -307,7 +307,7 @@
     for (const b of document.querySelectorAll('#nav button')) {
       if (b.dataset.view === here) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     }
-    ({ apps: showApps, edit: showEdit, reviews: showReviews, system: showSystem, storage: showStorage, activity: showActivity, account: showAccount })[v](arg);
+    ({ apps: showApps, edit: showEdit, reviews: showReviews, system: showSystem, storage: showStorage, care: showCare, activity: showActivity, account: showAccount })[v](arg);
     main.focus({ preventScroll: true }); scrollTo(0, 0);
   }
 
@@ -953,6 +953,79 @@
     d.showModal();
   }
 
+  // ── Maintenance: a check of every app and website from outside, with the report by email ─────────
+  const CARE_STATE = { fine: 'Fine', care: 'Look at this', wrong: 'Wrong', skip: 'Not checked' };
+  const CARE_NAME = { opens: 'Opens', https: 'Safe address', words: 'Right page', version: 'Version', twin: 'Hosts agree', headers: 'Protection', scripts: 'Scripts', keys: 'Secret keys', files: 'Files', links: 'Links', install: 'Can be installed', weight: 'Size', health: 'Answers', signup: 'Sign-up', closed: 'Private data' };
+  const WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  let care = null, careTicks = null, careShown = null, careTimer = 0;
+  const careMark = (s) => el('b', { class: `mk ${s}`, text: CARE_STATE[s] || s });
+  const careSays = (r) => r.state === 'failed' ? 'It did not finish' : r.wrong ? `${r.wrong} ${r.wrong === 1 ? 'thing is' : 'things are'} wrong` : r.care ? `Nothing is wrong. ${r.care} ${r.care === 1 ? 'thing' : 'things'} to look at` : 'Everything checked is fine';
+  const hourOf = (h) => `${h % 12 || 12}:00 ${h < 12 ? 'in the morning' : h < 17 ? 'in the afternoon' : 'in the evening'}`;
+  async function showCare() {
+    loading(); clearTimeout(careTimer);
+    try { care = await rpc('lx_care'); } catch (e) {
+      if (!here('care')) return undefined;
+      return failed(/lx_care/.test(String(e.message)) ? new Error('NOT_YET: Maintenance shows once the database update 1.4.0 has been run in Supabase.') : e, showCare);
+    }
+    if (!careTicks) careTicks = new Set(care.sites.filter((s) => s.checked).map((s) => s.id));
+    const last = care.runs.find((r) => r.state === 'done');
+    if (last && careShown?.id !== last.id) { try { careShown = await rpc('lx_care_run', { p_id: last.id }); } catch { careShown = null; } }
+    if (here('care')) drawCare();
+    return undefined;
+  }
+  // while one runs, ask every five seconds; nothing else on the page moves or loses its place
+  async function careWait() {
+    clearTimeout(careTimer); if (!here('care')) return;
+    let now; try { now = await rpc('lx_care'); } catch { careTimer = setTimeout(careWait, 8000); return; }
+    if (!here('care')) return; const was = care.runs[0]; care = now; const r = now.runs[0];
+    if (r && (r.state === 'waiting' || r.state === 'running')) { if (was?.state !== r.state) drawCareTop(); careTimer = setTimeout(careWait, 5000); return; }
+    await showCare(); toast(r?.state === 'done' ? `${careSays(r)}. ${r.mailed ? 'The report is in your email.' : r.problem}` : (r?.problem || 'It did not finish.'), r?.state !== 'done');
+  }
+  const careTop = el('div', { 'aria-live': 'polite' });
+  function drawCareTop() {
+    const r = care.runs[0], on = r && (r.state === 'waiting' || r.state === 'running'), n = careTicks.size;
+    careTop.replaceChildren(on
+      ? el('p', { class: 'note' }, el('span', { class: 'spin', 'aria-hidden': 'true' }), el('span', {}, el('b', { text: r.state === 'waiting' ? 'Starting. ' : `Looking at ${r.n} address${r.n === 1 ? '' : 'es'}. ` }), 'It takes up to four minutes. You can leave this page: the report comes by email.'))
+      : el('div', { class: 'row' }, el('button', { class: 'btn gold', type: 'button', disabled: !n, text: n === care.sites.length ? `Check all ${n} addresses` : n ? `Check ${n} address${n === 1 ? '' : 'es'}` : 'Tick what to check first', onclick: (e) => busy(e.currentTarget, async () => {
+          try { const ids = [...careTicks]; await rpc('lx_care_start', { p_ids: ids }); rpc('lx_care_plan', { p: { checked: ids } }).catch(() => {}); care = await rpc('lx_care'); drawCareTop(); careWait(); } catch (x) { toast(plain(x), true); } }) }),
+        !care.ready ? el('span', { class: 'muted', text: 'The mail script is not connected yet, so no report can be made.' }) : null, r?.state === 'failed' ? el('span', { class: 'err', text: `The last check did not finish. ${r.problem}` }) : null));
+  }
+  function careReport() {
+    const r = careShown?.result; if (!r) return el('section', {}, el('h2', { text: 'The last report' }), el('p', { class: 'empty', text: 'No check has been made yet.' }));
+    const bad = r.sites.flatMap((s) => s.checks.filter((c) => c[1] === 'wrong' || c[1] === 'care').map((c) => [c[1], s, c])).sort((a, b) => (a[0] === 'wrong' ? 0 : 1) - (b[0] === 'wrong' ? 0 : 1));
+    return el('section', {}, el('h2', { text: `${careSays({ ...r, state: 'done' })}` }), el('p', { class: 'muted', text: `${when(careShown.at)}. ${r.sites.length} address${r.sites.length === 1 ? '' : 'es'}: ${r.fine} checks fine, ${r.care} to look at, ${r.wrong} wrong.${r.compared && r.fixed.length ? ` Put right since the check before: ${r.fixed.slice(0, 4).join('; ')}.` : ''}` }),
+      bad.length ? el('ul', { class: 'finds' }, ...bad.map(([st, s, c]) => el('li', {}, careMark(st), el('div', {}, el('b', { text: `${s.app}, ${s.name}` }), el('small', { text: s.host }), el('p', {}, `${CARE_NAME[c[0]] || c[0]}: ${c[2]}`))))) : null,
+      el('details', { class: 'every' }, el('summary', { text: `Every address and every check` }), ...r.sites.map((s) => el('details', {}, el('summary', {}, el('span', { class: 'grow' }, el('b', { text: `${s.app}, ${s.name}` }), el('small', { text: `${s.host}${s.version ? `, version ${s.version}` : ''}${s.ms == null ? '' : `, ${(s.ms / 1000).toFixed(1)} seconds`}` })), careMark(s.state)), el('ul', { class: 'finds' }, ...s.checks.map((c) => el('li', {}, careMark(c[1]), el('p', {}, el('b', { text: `${CARE_NAME[c[0]] || c[0]}. ` }), c[2]))))))));
+  }
+  function careList() {
+    const box = el('div', { class: 'care-list' }), groups = [...new Set(care.sites.map((s) => s.app))], lastOf = new Map((careShown?.result?.sites || []).map((s) => [s.id, s.state]));
+    const draw = () => box.replaceChildren(...groups.map((g) => { const L = care.sites.filter((s) => s.app === g), on = L.filter((s) => careTicks.has(s.id)).length, all = el('input', { type: 'checkbox', checked: on === L.length, 'aria-label': `Everything of ${g}`, onchange: (e) => { L.forEach((s) => e.target.checked ? careTicks.add(s.id) : careTicks.delete(s.id)); keepOpen(draw); drawCareTop(); } }); all.indeterminate = on > 0 && on < L.length;
+      return el('div', { class: 'grp' }, el('label', { class: 'all' }, all), el('details', { 'data-g': g }, el('summary', {}, el('b', { class: 'grow', text: g }), el('span', { class: 'muted', text: on === L.length ? `All ${L.length}` : `${on} of ${L.length}` })), el('ul', {}, ...L.map((s) => el('li', {}, el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: careTicks.has(s.id), onchange: (e) => { e.target.checked ? careTicks.add(s.id) : careTicks.delete(s.id); keepOpen(draw, e.target.dataset.s); drawCareTop(); }, 'data-s': String(s.id) }), el('span', {}, s.name, el('small', { text: s.url.replace('https://', '') }))), lastOf.has(s.id) ? careMark(lastOf.get(s.id)) : null, s.host === 'Supabase' ? null : el('button', { class: 'btn ghost sm', type: 'button', text: 'Edit', 'aria-label': `Edit ${s.app}, ${s.name}, ${s.host}`, onclick: () => askSite(s) })))))); }));
+    const keepOpen = (f, id) => { const o = [...box.querySelectorAll('details[open]')].map((d) => d.dataset.g), app = document.activeElement?.getAttribute('aria-label'); f(); box.querySelectorAll('details').forEach((d) => { d.open = o.includes(d.dataset.g); }); (id ? box.querySelector(`[data-s="${id}"]`) : app && [...box.querySelectorAll('.all input')].find((i) => i.getAttribute('aria-label') === app))?.focus(); };
+    draw(); const every = (v) => { careTicks = new Set(v ? care.sites.map((s) => s.id) : []); keepOpen(draw); drawCareTop(); };
+    return el('section', {}, el('h2', { text: 'What to check' }), el('p', { class: 'muted', text: 'Tick whole apps, or open one and choose addresses. Your ticks are kept for next time.' }), el('div', { class: 'row' }, el('button', { class: 'btn sm', type: 'button', text: 'Tick everything', onclick: () => every(true) }), el('button', { class: 'btn sm', type: 'button', text: 'Untick everything', onclick: () => every(false) }), el('button', { class: 'btn sm', type: 'button', text: 'Add an address', onclick: () => askSite({}) })), box);
+  }
+  function carePlan() {
+    const k = care.set, ev = el('select', { id: 'cEvery' }, ...[['off', 'Only when I press the button'], ['day', 'Every day'], ['week', 'Once a week'], ['month', 'On the first of each month']].map(([v, t]) => el('option', { value: v, text: t }))), wd = el('select', { id: 'cDay' }, ...WEEK.map((t, i) => el('option', { value: String(i), text: t }))), hr = el('select', { id: 'cHour' }, ...Array.from({ length: 24 }, (_, i) => el('option', { value: String(i), text: hourOf(i) }))), qu = el('input', { type: 'checkbox', id: 'cQuiet', checked: k.quiet }); ev.value = k.every; wd.value = String(k.weekday); hr.value = String(k.hour);
+    const f = (t, x) => el('label', { class: 'f' }, el('span', { text: t }), x), day = f('Day', wd), hour = f('Time, in Ghana', hr), quiet = el('label', { class: 'check' }, qu, el('span', { text: 'Email me only when something is wrong or needs a look' })), show = () => { day.hidden = ev.value !== 'week'; hour.hidden = quiet.hidden = ev.value === 'off'; }; ev.addEventListener('change', show); show();
+    return el('section', {}, el('h2', { text: 'Check by itself' }), el('p', { class: 'muted', text: 'It checks what is ticked, within the hour you choose, and emails the report.' }), el('div', { class: 'trio' }, f('How often', ev), day, hour), quiet, el('button', { class: 'btn', type: 'button', text: 'Save the schedule', onclick: (e) => busy(e.currentTarget, async () => { try { await rpc('lx_care_plan', { p: { every: ev.value, weekday: Number(wd.value), hour: Number(hr.value), quiet: qu.checked, checked: [...careTicks] } }); toast('Saved.'); } catch (x) { toast(plain(x), true); } }) }));
+  }
+  function askSite(s) {
+    const d = $('#plan'), err = $('#plErr'), t = $('#plTitle'), was = t.textContent; err.classList.add('hide'); t.textContent = s.id ? 'Edit an address' : 'Add an address'; d.addEventListener('close', () => { t.textContent = was; }, { once: true });
+    const inp = (id, label, v, hint, x = {}) => el('label', { class: 'f' }, el('span', { text: label }), el('input', { id, type: 'text', value: v || '', autocomplete: 'off', ...x }), hint ? el('small', { text: hint }) : null);
+    $('#plBody').replaceChildren(inp('csApp', 'App', s.app, 'Addresses with the same app stand together.', { maxlength: '40' }), inp('csName', 'What it is', s.name, 'Give both hosts of one site the same name, and their versions are compared.', { maxlength: '60' }), inp('csUrl', 'Address', s.url, '', { inputmode: 'url', placeholder: 'https://', autocapitalize: 'none', spellcheck: 'false' }), inp('csWords', 'Words the page must have (optional)', s.words, 'If they are missing, something else is at that address.', { maxlength: '80' }), inp('csVer', 'Its version file (optional)', s.version_path, 'For example /version.json', { autocapitalize: 'none', spellcheck: 'false' }),
+      s.id ? el('button', { class: 'btn danger', type: 'button', text: 'Delete this address', onclick: async () => { d.close(); if (await confirmBox({ title: `Delete ${s.app}, ${s.name}?`, text: 'It leaves this list only. The site itself is not touched.', yes: 'Delete the address', danger: true })) { try { await rpc('lx_care_delete', { p_id: s.id }); careTicks.delete(s.id); showCare(); } catch (x) { toast(plain(x), true); } } } }) : null);
+    $('#plNo').onclick = () => d.close();
+    $('#plYes').onclick = (e) => busy(e.currentTarget, async () => { try { const id = await rpc('lx_care_save', { p: { id: s.id || '', app: $('#csApp').value, name: $('#csName').value, url: $('#csUrl').value.trim(), words: $('#csWords').value, version_path: $('#csVer').value.trim() } }); if (!s.id) careTicks.add(id); d.close(); await showCare(); toast('Saved.'); } catch (x) { err.textContent = plain(x); err.classList.remove('hide'); } });
+    d.showModal();
+  }
+  function drawCare() {
+    const old = care.runs.filter((r) => r.state === 'done' || r.state === 'failed'); drawCareTop();
+    put(header('Maintenance', 'Looks at every app and website from outside, on both hosts, the way a visitor’s phone does. The report comes to your email as a PDF.'), careTop, el('div', { class: 'maint' }, el('div', {}, careReport()), el('div', {}, careList(), carePlan(),
+      old.length > 1 ? el('section', {}, el('h2', { text: 'Earlier checks' }), el('ul', { class: 'runs' }, ...old.map((r) => el('li', {}, el('button', { type: 'button', disabled: r.state !== 'done', 'aria-current': r.id === careShown?.id ? 'true' : null, onclick: async () => { try { careShown = await rpc('lx_care_run', { p_id: r.id }); drawCare(); scrollTo(0, 0); } catch (x) { toast(plain(x), true); } } }, el('b', { text: careSays(r) }), el('small', { text: `${when(r.at)}, ${r.n} address${r.n === 1 ? '' : 'es'}${r.mine ? '' : ', by itself'}${r.mailed ? '' : ', not emailed'}` })))))) : null)));
+    const r = care.runs[0]; if (r && (r.state === 'waiting' || r.state === 'running')) { clearTimeout(careTimer); careTimer = setTimeout(careWait, 4000); }
+  }
+
   // ── Activity ────────────────────────────────────────────────────────────────────────────────────
   let actPage = 0;
   const nameOf = (id) => apps.find((a) => a.id === id)?.name || id;
@@ -960,6 +1033,7 @@
     save_app: (d, id) => `Saved ${d.name || id}`, order_apps: () => 'Changed the order of the apps', set_listed: (d, id) => `${d.listed ? 'Showed' : 'Hid'} ${nameOf(id)}`,
     remove_app: (d, id) => `Removed ${nameOf(id)}`, moderate: (d, id) => `${{ publish: 'Published', hide: 'Hid', delete: 'Deleted' }[d.action] || 'Changed'} ${d.count} review${d.count == 1 ? '' : 's'}${id ? ` of ${nameOf(id)}` : ''}`,
     check_now: (d, id) => `Checked ${nameOf(id)}\u2019s version`, save_copy: () => 'Saved a copy of everything', set_room: (d) => `Chose the Supabase plan: ${d.plan === 'auto' ? 'let the Engine Room tell' : d.plan === 'own' ? 'own numbers' : d.plan}`,
+    care_start: (d) => `Checked ${d.n} address${d.n == 1 ? '' : 'es'} in Maintenance`, care_save: (d) => `Saved ${d.name} in Maintenance`, care_delete: (d) => `Deleted ${d.name} from Maintenance`, care_plan: (d) => `Set the maintenance check: ${{ off: 'only by hand', day: 'every day', week: 'once a week', month: 'once a month' }[d.every] || d.every}`,
     set_username: (d) => d.removed ? 'Stopped using a username' : 'Changed the username', set_password: () => 'Changed the password',
   };
   let actQuery = '', actKind = 'all';
