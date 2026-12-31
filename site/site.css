@@ -36,7 +36,7 @@ a{color:var(--accent)}
 .btn.gold{background:var(--brand);color:var(--on-brand)}
 .btn.ghost{background:none;color:var(--ink-2)}
 .btn.ghost:hover{color:var(--ink);background:var(--card-2)}
-.top .btn{padding:6px 10px;margin-right:-10px}
+.top .btn{padding:6px 10px;margin-right:-10px;white-space:nowrap} .top .word{white-space:nowrap} @media(max-width:420px){.top{gap:8px;padding-inline:16px} .top .btn{padding-inline:7px;margin-right:-7px;font-size:14px}} @media(max-width:374px){.top .word{white-space:normal;width:min-content;line-height:1.15}}
 
 .own{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:24px 0 0;margin-top:48px;border-top:1px solid var(--line-2)}
 .own p{flex:1 1 260px;color:var(--ink-2);font-size:14px}

@@ -1,5 +1,9 @@
 # Changelog
 
+## Engine Room 2.4.2 and LetxCode Apps 2.0.2 - 2026-12-31
+- What you have typed in a small window (a plan, an address to check) is kept if you press Escape by accident. A second Escape, or Cancel, leaves.
+- **LetxCode Apps:** the words at the top of the page stay on one line on a phone.
+
 ## Engine Room 2.4.1 and LetxCode Apps 2.0.1 - 2026-12-31
 - **The sign-in page fits the phone’s screen** when the app is opened. The page put the cursor in a box by itself, and the phone enlarged everything.
 - The keyboard comes when a box is tapped on an iPhone or iPad, also in the app opened from the Home Screen. It could stay away, on the sign-in page above all.

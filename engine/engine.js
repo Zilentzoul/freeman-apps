@@ -3,7 +3,7 @@
 // Text from apps and people is only ever set with textContent or attributes.
 (() => {
   'use strict';
-  const APP_VERSION = '2.4.1';   // the same as version.json, which open pages compare with
+  const APP_VERSION = '2.4.2';   // the same as version.json, which open pages compare with
   const C = window.LX_CONFIG;
   // Arriving from a password-reset email: read before the library takes the link's secret part out of the address.
   const LINK = { token: /[#&]type=recovery(&|$)/.test(location.hash) && /[#&]access_token=([^&]+)/.exec(location.hash)?.[1], bad: /[#&]error(_code)?=/.test(location.hash) };
@@ -83,6 +83,10 @@
   const when = (iso) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const starText = (n) => '★'.repeat(Math.round(n || 0)) + '☆'.repeat(5 - Math.round(n || 0));
   const firstWords = (t, n = 8) => { const w = String(t || '').split(/\s+/).filter(Boolean); return w.slice(0, n).join(' ') + (w.length > n ? '…' : ''); };
+
+  // 2.4.2: Escape never throws away what was typed in the small window; its own buttons still close it, and so does a second Escape
+  { const d = $('#plan'); let typed = false; d.addEventListener('input', () => { typed = true; }); d.addEventListener('close', () => { typed = false; });
+    d.addEventListener('cancel', (e) => { if (!typed) return; typed = false; e.preventDefault(); const err = $('#plErr'); err.textContent = 'You have typed something here. Save it, or press Cancel to leave it.'; err.classList.remove('hide'); }); }
 
   function confirmBox({ title, text, more = '', yes, no = 'Cancel', danger = false }) {
     const d = $('#confirm'); $('#cfNo').textContent = no;
