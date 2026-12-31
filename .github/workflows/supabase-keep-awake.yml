@@ -37,3 +37,33 @@ jobs:
           done
           echo "::error::Supabase did not answer. If the project is paused, open supabase.com/dashboard and press Restore."
           exit 1
+
+  # The other apps' databases, from here because this repository is public: GitHub does not count its minutes.
+  # Private repositories share 2,000 free minutes a month, and in December 2026 they ran out on the 19th.
+  # Each call is one the website itself may make with its public key. Each app's own Google Sheet calls daily as well.
+  others:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { app: Sankofa, url: 'https://uvolckuoubmcnwmysdjz.supabase.co', key: sb_publishable_olUcf7FyA1K6m79hBwQfjg_OBOit_Xl, call: sk_version, body: '{}' }
+          - { app: FKA, url: 'https://ksfnwtqhrptrmfafhfap.supabase.co', key: sb_publishable_oqfEIU-OuhqhdSxCk6XCEw_YEUu8cIW, call: sk_version, body: '{}' }
+          - { app: VoxPulse, url: 'https://irjvwzeztohfcunmvebi.supabase.co', key: sb_publishable_9MfEHbkSEBtL997CfzOnpQ_cDEGg2D9, call: vp_heartbeat, body: '{"p_source":"github"}' }
+          - { app: TimeMaster, url: 'https://yfzxoeukjgeedzwkmcgo.supabase.co', key: sb_publishable_yDi5dLDHtEbFad_u1xw8Nw_NEruRDxH, call: tt_keep_awake, body: '{"p_source":"github"}' }
+    steps:
+      - name: Visit the ${{ matrix.app }} database
+        env:
+          URL: ${{ matrix.url }}/rest/v1/rpc/${{ matrix.call }}
+          KEY: ${{ matrix.key }}
+          BODY: ${{ matrix.body }}
+        run: |
+          for i in 1 2 3 4; do
+            code=$(curl -sS -o reply.json -w '%{http_code}' --max-time 60 -X POST "$URL" -H "apikey: $KEY" -H 'Content-Type: application/json' -d "$BODY" || echo 000)
+            echo "Try $i: HTTP $code, $(head -c 120 reply.json 2>/dev/null)"
+            if [ "$code" = 200 ]; then exit 0; fi
+            sleep $((i * 60))
+          done
+          echo "::error::The ${{ matrix.app }} database did not answer. If the project is paused, open supabase.com/dashboard and press Restore."
+          exit 1
