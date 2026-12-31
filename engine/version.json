@@ -1,7 +1,14 @@
 {
-  "version": "2.4.1",
+  "version": "2.4.2",
   "date": "2026-12-31",
   "notes": [
+    {
+      "version": "2.4.2",
+      "items": [
+        "What you have typed in a small window (a plan, an address to check) is kept if you press Escape by accident.",
+        "LetxCode Apps: the words at the top of the page stay on one line on a phone."
+      ]
+    },
     {
       "version": "2.4.1",
       "items": [

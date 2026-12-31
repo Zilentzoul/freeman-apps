@@ -392,6 +392,8 @@ console.log('Engine Room');
   await page.waitForFunction(() => document.querySelectorAll('.rev').length === 1);
   ok(db.calls.some((c) => c === 'lx_moderate:{"p_ids":[7],"p_action":"publish"}'), 'and publishes it');
 
+  // 2.4.2: Escape keeps what was typed in the small window; a second one leaves
+  if (await page.$('#nav button[data-view=storage]')) { await page.click('#nav button[data-view=storage]'); await page.getByRole('button', { name: 'Change the plan' }).click(); await page.waitForSelector('#plan[open] #plW'); await page.fill('#plW', '66'); await page.keyboard.press('Escape'); await page.waitForTimeout(150); ok(await page.$('#plan[open]') && await page.inputValue('#plW') === '66' && /typed something/.test(await page.textContent('#plErr')), 'Escape keeps what was typed, and says so'); await page.click('#plNo'); await page.waitForTimeout(150); ok(!await page.$('#plan[open]'), 'Cancel still leaves'); }
   // system check and activity
   await page.click('#nav button[data-view=system]');
   await page.waitForSelector('.checks li');
