@@ -1,5 +1,9 @@
 # Changelog
 
+## Engine Room 2.4.1 and LetxCode Apps 2.0.1 - 2026-12-31
+- **The sign-in page fits the phone’s screen** when the app is opened. The page put the cursor in a box by itself, and the phone enlarged everything.
+- The keyboard comes when a box is tapped on an iPhone or iPad, also in the app opened from the Home Screen. It could stay away, on the sign-in page above all.
+
 ## Engine Room 2.4.0 and database 1.4.0 - 2026-12-30
 - **Maintenance.** Tick whole apps or single addresses and press one button. Every address is looked at from outside, on both hosts, the way a visitor's phone does: does it open, is it the right page, do both hosts have the same version, are its files and links there, is a secret key showing, is it protected, can it be installed. Databases are asked as a stranger would ask: awake, sign-up closed, private records refused.
 - **The report comes by email as a PDF**, and stays in the Engine Room. It starts with what needs you, says what is new since the last check and what was put right, and ends with what a check like this can't see.

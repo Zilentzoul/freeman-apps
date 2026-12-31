@@ -306,3 +306,5 @@ dialog.confirm .row{margin-top:16px}
 .runs button{display:block;width:100%;min-height:48px;padding:8px 0;border:0;border-top:1px solid var(--line);background:none;color:var(--ink);font:400 14px/1.45 J,sans-serif;text-align:left;cursor:pointer}.runs button:disabled{cursor:default;color:var(--ink-2)}.runs small{display:block;color:var(--ink-3)}.runs [aria-current]{font-weight:600}
 @media (max-width:420px){.finds li{grid-template-columns:minmax(0,1fr);gap:2px}}
 .maint [hidden]{display:none}@media (pointer:coarse){.maint .check{min-height:44px}}
+/* 2.4.1: a phone enlarges the page when the cursor enters a box whose words are smaller than 16px, and stays enlarged */
+@media (pointer:coarse){input[type=text],input[type=url],input[type=email],input[type=password],input[type=search],input[type=number],input[type=tel],input:not([type]),select,textarea{font-size:16px}}
