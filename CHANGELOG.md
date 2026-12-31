@@ -1,5 +1,8 @@
 # Changelog
 
+## Engine Room 2.4.3 and LetxCode Apps 2.0.3 - 2026-12-31
+- New icons: the same two arrows, rendered in 3D, on the phone, the computer and at the opening. The desktop app keeps its icon until its next installer.
+
 ## Engine Room 2.4.2 and LetxCode Apps 2.0.2 - 2026-12-31
 - What you have typed in a small window (a plan, an address to check) is kept if you press Escape by accident. A second Escape, or Cancel, leaves.
 - **LetxCode Apps:** the words at the top of the page stay on one line on a phone.

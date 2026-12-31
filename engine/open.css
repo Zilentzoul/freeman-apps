@@ -19,3 +19,6 @@
 .launch-mark .o-stem{transform-origin:0 72%;animation:launch-stem .36s .16s cubic-bezier(.5,0,.2,1) both}.launch-mark .o-top{transform-origin:35% 0;animation:launch-bar .3s .4s cubic-bezier(.3,0,.2,1) both}.launch-mark .o-arm{transform-origin:35% 0;animation:launch-bar .28s .5s cubic-bezier(.3,0,.2,1) both}.launch-mark .o-drop{animation:launch-dot .46s .5s cubic-bezier(.4,0,.4,1) both}
 .launch-name{animation:launch-word .56s .36s var(--e) both}.launch-words .launch-line{animation:launch-word .56s .44s var(--e) both}}
 .launch{--open-bg:var(--bg);--open-ink:var(--ink);--open-ink-2:var(--ink-2);--open-font:J;--open-tile:#1f2733;--open-a:#fbbf24;--open-b:#d98a0b;--open-c:#fff}
+/* the mark as a real object comes up over the drawn one, in place;if it is late or missing, the drawn one stays */
+.launch-mark .launch-3d{width:100%;height:100%;border-radius:24%}
+@media (prefers-reduced-motion:no-preference){.launch-mark .launch-3d{animation:launch-in .26s .5s both}}
