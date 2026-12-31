@@ -1,7 +1,14 @@
 {
-  "version": "2.4.2",
+  "version": "2.4.3",
   "date": "2026-12-31",
   "notes": [
+    {
+      "version": "2.4.3",
+      "items": [
+        "The app’s icon is new: the same mark, made as a real object with light and shadow. It is on the Home Screen, and shows for a moment when the app opens.",
+        "LetxCode Apps has its new icon too."
+      ]
+    },
     {
       "version": "2.4.2",
       "items": [
