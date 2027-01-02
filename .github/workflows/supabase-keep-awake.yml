@@ -49,7 +49,7 @@ jobs:
       matrix:
         include:
           - { app: Sankofa, url: 'https://uvolckuoubmcnwmysdjz.supabase.co', key: sb_publishable_olUcf7FyA1K6m79hBwQfjg_OBOit_Xl, call: sk_version, body: '{}' }
-          - { app: FKA, url: 'https://ksfnwtqhrptrmfafhfap.supabase.co', key: sb_publishable_oqfEIU-OuhqhdSxCk6XCEw_YEUu8cIW, call: sk_version, body: '{}' }
+          - { app: FKA, url: 'https://ksfnwtqhrptrmfafhfap.supabase.co', key: sb_publishable_oqfEIU-OuhqhdSxCk6XCEw_YEUu8cIW, call: fka_keep_awake, body: '{"p_source":"github"}' }
           - { app: VoxPulse, url: 'https://irjvwzeztohfcunmvebi.supabase.co', key: sb_publishable_9MfEHbkSEBtL997CfzOnpQ_cDEGg2D9, call: vp_heartbeat, body: '{"p_source":"github"}' }
           - { app: TimeMaster, url: 'https://yfzxoeukjgeedzwkmcgo.supabase.co', key: sb_publishable_yDi5dLDHtEbFad_u1xw8Nw_NEruRDxH, call: tt_keep_awake, body: '{"p_source":"github"}' }
     steps:
